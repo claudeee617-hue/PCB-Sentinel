@@ -1,0 +1,11 @@
+.venv/
+.tools/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+data/
+frontend/node_modules/
+frontend/dist/
+samples/DemoBoard.zip
+samples/DemoBoard/

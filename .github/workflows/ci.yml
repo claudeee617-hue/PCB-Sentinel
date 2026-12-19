@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: pytest (no external tools)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Run tests (real-tool tests skip without kicad-cli 8+ / ngspice)
+        run: pytest -q
+
+  frontend:
+    name: dashboard build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 3
+
+  real-tools:
+    name: real KiCad 9 + ngspice tests
+    runs-on: ubuntu-24.04
+    env:
+      PCB_SENTINEL_KICAD_CLI: /usr/local/bin/kicad-cli-9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install ngspice + isolated KiCad 9.0.3
+        run: sudo bash scripts/setup_sandbox_tools.sh
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Doctor
+        run: pcb-sentinel doctor
+      - name: Run tests (expect 41 passed, 0 skipped)
+        run: pytest -q
+      - name: Verify DemoBoard (gate HOLD -> exit code 2 expected)
+        run: |
+          set +e
+          pcb-sentinel verify samples/DemoBoard.zip --profile Deep --out out/ci --bundle
+          rc=$?
+          set -e
+          test "$rc" -eq 2 || { echo "expected exit 2 (HOLD), got $rc"; exit 1; }
+          test -f out/ci/report/report.html
+          test -f out/ci/result_bundle.zip
+
+  docker:
+    name: docker build + smoke test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t pcb-sentinel:ci .
+      - name: Start container
+        run: docker run -d --name pcb-sentinel -p 8000:8000 pcb-sentinel:ci
+      - name: Smoke test API + dashboard
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/api/health > /tmp/health.json; then break; fi
+            sleep 2
+          done
+          cat /tmp/health.json
+          grep -q '"version": "1.4.0"' /tmp/health.json
+          grep -q '"status": "ok"' /tmp/health.json
+          curl -fsS http://127.0.0.1:8000/ | grep -q 'PCB Sentinel'
+          curl -fsS http://127.0.0.1:8000/api/toolchain > /tmp/toolchain.json
+          python3 - <<'PY'
+          import json
+          tc = json.load(open('/tmp/toolchain.json'))
+          assert tc['ngspice']['available'] is True, tc
+          print('ngspice:', tc['ngspice']['version'])
+          PY
+      - name: Container logs on failure
+        if: failure()
+        run: docker logs pcb-sentinel
+      - name: Stop container
+        if: always()
+        run: docker rm -f pcb-sentinel || true

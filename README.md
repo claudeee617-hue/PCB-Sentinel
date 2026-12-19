@@ -1,1 +1,149 @@
-# PCB-Sentinel
+# PCB Sentinel
+
+Software-first PCB verification, simulation, diagnostics and constrained auto-repair for KiCad projects.
+Version **1.4.0**.
+
+> Inspect the design deeply, validate what can be validated in software, explain what remains uncertain, and never hide an untested condition.
+
+**New here? Read [`AGENTS.md`](AGENTS.md) first.** It tells any AI agent (or new chat) exactly what to run in a fresh sandbox.
+
+## What is new in 1.3
+
+- **Dashboard "Aurora" redesign** (`frontend/`): branded PCB-trace boot loader, animated counters and coverage bars, KPI cards (checks run, errors, warnings, not verified, clean, gate), live-run scanner rings, animated toasts, slide-in nav icons, blueprint-grid PCB viewer with pulsing sonar markers and glowing highlighted nets, gradient waveform chart with glow, responsive layout, `prefers-reduced-motion` support. Built with the same vanilla TypeScript + Vite stack (no new runtime dependencies).
+- **Silkscreen text analysis**: reference / value / user / board text is parsed (`(property ...)`, `(fp_text ...)`, `(gr_text ...)`) and checked for width and overlap with pads. Glyph strokes are approximated by per-character boxes (marked `confidence: medium`).
+- **Mask checks upgraded**: per-pad `solder_mask_margin` overrides, non-tented via openings (`(tenting none)` / `(tenting front)` etc.; vias without the token are tented), touching (0 mm web) vs overlapping openings, and a new `mask_bridge` check for mask openings over other-net **tracks and filled zones** on the same side.
+- **Tier B and Tier C repairs** (approval + diff + regression revalidation + undo):
+  - Tier B: `fix_silk_width` (line or text stroke), `fix_via_size` (annular ring / net-class diameter), `remove_dangling_track`, `fix_mask_margin` (adds `(solder_mask_margin 0)` to both pads), plus Tier A as before.
+  - Tier C: `assign_pad_net` rewrites a pad's `(net ...)` to the schematic net. On DemoBoard this Tier C action is **rejected by regression** because the pad has no GND copper yet — the gate catches it instead of opening GND.
+  - `refill_zones` is now an honest manual step: `kicad-cli` has no zone-fill command.
+- **KiCad staging**: every `kicad-cli` call (ERC, DRC, Gerber/drill export repair) now runs through `pcb_sentinel.tools.staged_kicad()`. It copies the project to an absolute scratch dir under the system temp dir and passes absolute input/output paths — required by the `kicad-cli-9` chroot wrapper, which cannot see `/workspace`. Override the scratch base with `PCB_SENTINEL_KICAD_STAGE_DIR`. `PCB_SENTINEL_KICAD_CLI` / `PCB_SENTINEL_NGSPICE` now accept bare command names or paths.
+- **Tool setup script + agent instructions**: `scripts/setup_sandbox_tools.sh`, `AGENTS.md`, `CLAUDE.md`.
+
+## Install
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+(cd frontend && npm ci && npm run build)
+```
+
+External tools (optional, detected at runtime, never faked):
+
+```bash
+bash scripts/setup_sandbox_tools.sh        # installs ngspice + isolated KiCad 9.0.3 (/usr/local/bin/kicad-cli-9)
+export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native ERC/DRC (KiCad 8+)
+```
+
+- Ubuntu 24.04 ships KiCad 7.0.11, which has **no** `pcb drc` / `sch erc` (added in KiCad 8). The adapter checks the version and reports KiCad 7 as `BLOCKED` with that reason.
+- ngspice simulates extracted RC/RL/LC circuits; divider circuits stay analytical estimates.
+
+## Run
+
+```bash
+.venv/bin/pcb-sentinel doctor
+.venv/bin/pcb-sentinel verify samples/DemoBoard.zip --profile Deep --out out/demo --bundle
+.venv/bin/pcb-sentinel serve --host 0.0.0.0 --port 8000     # API + built dashboard
+cd frontend && npm run dev                                  # dev server on :3000, /api proxy to :8000
+```
+
+CLI exit codes: `0` completed, `2` gate HOLD, `3` error/rejected archive. Data dir defaults to `./data` (`PCB_SENTINEL_DATA`).
+
+Profiles: Quick, Standard, Deep, High-Speed, Manufacturing, Custom. Manufacturer profiles: `generic-2layer`, `generic-4layer`, `jlcpcb-2layer`.
+Run options: `net_currents`, `copper_thickness_mm`, `stackup`, `target_impedance_ohm`, `high_speed_nets`, `diff_pairs`, `diff_pair_skew_tolerance_mm`, `supply_voltage_v`, `step_voltage_v`, `decoupling_radius_mm`, `mask_margin_mm`, `silk_pad_margin_mm`, `checks`.
+
+## Docker
+
+The `Dockerfile` builds the dashboard in a Node stage, then installs `ngspice` + the Python package and runs `pcb-sentinel serve` on port 8000 as a non-root user. Project data lives in the `/data` volume. Native KiCad ERC/DRC stays `BLOCKED` in the image (no `kicad-cli` 9); internal checks, ngspice simulation, repairs and reports work.
+
+```bash
+docker build -t pcb-sentinel:1.4 .
+docker run --rm -p 8000:8000 -v pcb_sentinel_data:/data pcb-sentinel:1.4
+# open http://127.0.0.1:8000  -  health: curl http://127.0.0.1:8000/api/health
+```
+
+## CI
+
+`.github/workflows/ci.yml` runs on push / pull request / manual dispatch:
+
+| Job | What it does |
+| --- | --- |
+| `tests` | `pip install -e ".[dev]"`, `pytest -q` without external tools (expect 39 passed, 2 skipped) |
+| `frontend` | Node 22, `npm ci`, `npm run build`; uploads `frontend/dist` |
+| `real-tools` | `sudo bash scripts/setup_sandbox_tools.sh`, `pcb-sentinel doctor`, `pytest -q` with real KiCad 9.0.3 + ngspice (expect 41 passed, 0 skipped), then `verify DemoBoard` (exit code 2 = HOLD, report + bundle exist) |
+| `docker` | `docker build`, run container, check `/api/health`, `/api/toolchain` (`ngspice.available == true`) and the dashboard HTML |
+
+Local check that cannot run in this chat: there is no Docker daemon here, so the image build and the workflow itself were not executed; `pytest` (39 passed / 41 with real tools) and `npm ci && npm run build` were run directly.
+
+## Source layout
+
+| Path | Contents |
+| --- | --- |
+| `pcb_sentinel/parsers/` | KiCad schematic/PCB, Gerber, Excellon, BOM, placement, 3D models, `.kicad_pro`, SPICE netlist extraction |
+| `pcb_sentinel/engine/checks/` | 31 checks: schematic, PCB (native DRC, route graph), cross-artifact, DFM (silk/mask), analysis, simulation |
+| `pcb_sentinel/engine/` | Orchestrator, profiles, repair planner/applier, reports, result bundle |
+| `pcb_sentinel/api/main.py` | FastAPI API + static dashboard, SSE live run |
+| `pcb_sentinel/cli.py`, `tools.py`, `intake.py`, `ir.py`, `models.py` | CLI, tool discovery/staging, safe ZIP intake, IR |
+| `frontend/` | Vanilla TypeScript + Vite dashboard (`src/`, `index.html`) |
+| `tests/` | pytest suite (41 tests; the 2 real-tool tests skip without kicad-cli 8+ / ngspice) |
+| `samples/` | `DemoBoard.zip` (intentional defects) and `make_sample.py` generator |
+| `screenshots/` | Dashboard screenshots (`v13_*.png`) |
+
+The complete runnable package (source, tests, built dashboard, sample, screenshots) is distributed as `PCB_Sentinel_v1_4.zip`. This repository carries the documentation, build/CI configuration and release notes.
+
+## Checks (31 registered)
+
+Schematic (native ERC, static, hierarchy, labels, power, no-connect, net classes), PCB (native DRC, outline, parse, connectivity opens/unrouted/orphans/dangling, track width, clearance, copper-to-edge, annular ring, hole spacing, courtyard overlap, via checks, zone fill/islands), cross-artifact (schematic/PCB parity, Gerber completeness, Gerber vs PCB, drill vs PCB, BOM, BOM vs PCB, placement vs PCB, 3D models), DFM (silk width, silk over pads/holes incl. text, mask sliver between pad/via openings, mask openings over other-net copper), analysis (decoupling, voltage-drop estimate, high-speed skew/impedance/return path/via stub), simulation (SPICE + analytical estimates).
+
+## Repairs
+
+| Tier | Kind | What it edits | Auto-applied? |
+| --- | --- | --- | --- |
+| A | `fix_track_width`, `remove_orphan_track`, `fix_bom_qty`, `kicad_export` | track width, single orphan segment, BOM qty cell, Gerber/drill regeneration | Yes, after approval |
+| B | `fix_silk_width`, `fix_via_size`, `remove_dangling_track`, `fix_mask_margin` | silk stroke width/thickness, via `(size ...)`, dangling segment block, `(solder_mask_margin 0)` on pads | Yes, after approval |
+| C | `assign_pad_net` | pad `(net id "name")` to match the schematic | Yes, after approval; high risk |
+| manual | routing, placement moves, zone refill, diff-pair tuning, stackup changes | — | No (guidance only) |
+
+Every transaction works on a new copy (`data/projects/<pid>/work/<txn>`), shows a unified diff, re-runs all selected checks, rejects new errors and PASS→FAIL changes, and can be undone. The uploaded source is never modified.
+
+## What is new in 1.4
+
+- Packaging release: `Dockerfile` (ngspice + dashboard + `pcb-sentinel serve` on :8000), `.github/workflows/ci.yml` (tests, frontend, real-tools, docker), and housekeeping (unused imports/variables removed, Vite 8). No verification logic changed.
+
+## What is verified in this environment (v1.4)
+
+- `pytest`: **41 passed, 0 skipped** with real tools (root sandbox, `scripts/setup_sandbox_tools.sh`, `PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9`). Without `kicad-cli` 8+/ngspice the two real-tool tests in `tests/test_real_tools.py` skip (39 passed, 2 skipped). New tests in `tests/test_v13_features.py` use a strict fake `kicad-cli-9` that rejects relative paths and anything outside `/tmp`, `/home`, `/mnt` (simulating the chroot wrapper), plus synthetic boards for silk text, per-pad mask margins, via tenting, mask bridging and Tier B/C edits.
+- `frontend`: `npm run build` (tsc + vite) passes.
+- Browser check (real app, served by FastAPI through `vite preview`): boot loader shows and fades, DemoBoard import → Deep run → results (30 checks, 13 FAIL, 15 WARNING, 3 BLOCKED, 2 INCONCLUSIVE, gate HOLD), finding detail, PCB viewer with markers, simulation waveform, repair apply (toast + transaction + undo button), no page errors. Screenshots: `screenshots/v13_*.png`.
+- CLI: `verify samples/DemoBoard.zip --profile Deep --bundle` → 30 checks, gate HOLD, exit code 2.
+- **Real tools re-run (v1.3/v1.4)**: KiCad 9.0.3 `doctor` OK; `verify DemoBoard --profile Deep` gave 61 native ERC + 24 native DRC findings, ngspice 42 simulated the RC low-pass (the divider stays an analytical estimate), gate HOLD. Deep runs 30 of the 31 registered checks: `highspeed` belongs to the High-Speed profile only.
+- Housekeeping: unused imports/variables removed, `npm audit` clean (vite 8). The dashboard was smoke-tested over HTTP (served page + assets return 200); the vite 8 build was not re-checked visually in a browser, so the `screenshots/v13_*.png` predate it.
+
+## Known limitations
+
+- `mask_bridge` covers mask openings vs same-side tracks and filled zone polygons; it does not model pads of the same side beyond the opening-vs-opening web in `mask_sliver`, per-pad mask expansion for vias, or KiCad's full `solder_mask_bridge` rule set. Pad shapes are circle/bounding-rect approximations.
+- Silkscreen text is approximated by per-character boxes (conservative at angles/kerning). Hidden text is skipped. Stroke-font glyph outlines are not parsed.
+- Native ERC/DRC require KiCad 8+; KiCad 7 is `BLOCKED` with a clear reason. `kicad-cli-9` only sees `/tmp`, `/home`, `/mnt` (handled by staging).
+- Bus entries / complex bus aliases in schematics are not supported (`INCONCLUSIVE`/parity noise possible). Gerber arcs/macros are approximated. 3D collisions use transformed bounding boxes.
+- High-speed impedance/return path/via stub are closed-form heuristics; voltage drop is a 1D estimate and needs `net_currents`.
+- Tier C only supports pad net assignment; constrained rerouting, differential-pair tuning, placement moves and zone refill are manual guidance.
+- Hosted multi-user mode (auth, tenants, malware scanning) and physical tester integrations are out of scope for this local-first build.
+
+## Capability matrix
+
+| Area | Status |
+| --- | --- |
+| ZIP intake security + manifest + candidates + non-ASCII + nested folders | Implemented, tested |
+| KiCad schematic parse + connectivity + internal static checks | Implemented, tested |
+| Native ERC/DRC via kicad-cli 8+ | Implemented adapter (staged absolute paths, version gate); real run needs KiCad 9 setup script |
+| KiCad PCB parse, route graph, width, clearance, edge, annular, holes, courtyard, vias, zones | Implemented, tested |
+| Gerber + drill parsing, completeness, native vs export comparison | Implemented, tested (arcs/macros approximated) |
+| BOM/placement/3D reconciliation | Implemented, tested (3D bounding-box) |
+| SPICE adapter + analytical estimates | Implemented; real ngspice run needs setup script |
+| DFM: silk width, silk over pads/holes (graphics + text), mask web (pads + open vias, per-pad margins), mask openings over other-net copper | Implemented, tested on synthetic boards; real-KiCad comparison was done in v1.2 on silk/mask basics, not re-run in 1.3 |
+| Tier A repairs (4 kinds) | Implemented, tested |
+| Tier B repairs (4 kinds) + Tier C pad net assignment | Implemented, tested (incl. regression rejection) |
+| Tier B/C rerouting, diff-pair tuning, placement moves, zone refill | Manual guidance |
+| Reports HTML/JSON/CSV/PDF, hashes, gate, result ZIP round-trip | Implemented, tested |
+| Dashboard (import, live SSE, results/repair, PCB viewer, Gerber/drill, BOM, simulation, reports) + 1.3 UI overhaul | Implemented, built, browser-checked |
+| CLI verify/doctor/serve | Implemented, tested manually |
+| AGENTS.md / CLAUDE.md / setup_sandbox_tools.sh | Added in 1.3 |
+| Hosted multi-tenant mode, auth, malware scanning, physical tester integrations | Not implemented / out of scope |
