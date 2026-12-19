@@ -242,7 +242,10 @@ function importResultHtml(imp: any) {
       ${Object.keys(caps).map((k) => `<span class="chip ${caps[k] ? "on" : "off"}">${esc(k)}</span>`).join("")}
     </div>
     <div class="muted small" style="margin-bottom:10px">Status: <b>${esc(imp.status)}</b> &middot; ${imp.import.files} files &middot; SHA-256 of ZIP: <span class="mono">${esc(p.zip_sha256 || "").slice(0, 16)}…</span>
-    ${imp.import.missing_optional?.length ? ` &middot; Missing optional artifacts: ${esc(imp.import.missing_optional.join(", "))}` : ""}</div>
+    ${imp.import.missing_optional?.length ? ` &middot; Missing optional artifacts: ${esc(imp.import.missing_optional.join(", "))}` : ""}
+    &middot; Rejected entries: ${imp.import.rejected_entries?.length || 0}</div>
+    <div class="muted small" style="margin-bottom:10px">File types: ${Object.entries(imp.import.types || {}).map(([k, v]) => `${esc(k)}=${v}`).join(", ") || "none"}</div>
+    ${imp.import.rejected_entries?.length ? `<details style="margin-bottom:10px"><summary class="muted small" style="cursor:pointer">Rejected archive entries (${imp.import.rejected_entries.length})</summary><ul class="small" style="margin:6px 0 0 16px">${imp.import.rejected_entries.map((r: any) => `<li class="mono">${esc(String(r))}</li>`).join("")}</ul></details>` : ""}
     ${multi ? `<h3>Multiple project candidates found - choose one</h3>
       <div class="row">${imp.candidates.map((c: any) => `<div class="card col" style="margin:0">
         <b>${esc(c.name)}</b> <span class="muted small">(${esc(c.root) || "."})</span>
@@ -457,10 +460,15 @@ function resultsView() {
     <h2>Repair plan</h2>
     <p class="hint">Tier A and Tier B actions are deterministic edits. Tier C actions (pad net assignment) change connectivity and are high risk. Every action runs in a new working copy after your approval; the original upload is never changed. All selected checks are re-run and the repair is rejected if it introduces new errors.</p>
     ${auto.length ? `<h3>Auto-applicable repairs - Tier A/B and constrained Tier C (approval required)</h3>
-      <table><tr><th></th><th>Action</th><th>File</th><th>Risk</th></tr>
+      <div style="margin-bottom:8px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="primary small" id="fixnext">Fix next</button>
+        <button class="ghost small" id="selectallrepairs">Select all proposed</button>
+      </div>
+      <table><tr><th></th><th>Action</th><th>File</th><th>Risk</th><th></th></tr>
       ${auto.map((a: any) => `<tr><td><input type="checkbox" class="repair-cb" value="${esc(a.id)}" ${a.status === "applied" ? "disabled" : ""} /></td>
       <td><b>${esc(a.title)}</b><div class="muted small">${esc(a.description)}</div>${a.status !== "proposed" ? `<span class="badge b-${a.status === "applied" ? "PASS" : "WARNING"}">${esc(a.status)}</span>` : ""}</td>
-      <td class="mono small">${esc(a.file)}</td><td>${esc(a.risk)}</td></tr>`).join("")}</table>
+      <td class="mono small">${esc(a.file)}</td><td>${esc(a.risk)}</td>
+      <td><button class="ghost small" data-preview-repair="${esc(a.id)}">Preview</button></td></tr>`).join("")}</table>
       <div style="margin-top:10px"><button class="primary" id="applyrepairs">Approve and apply selected repairs</button></div>`
       : `<p class="muted">No auto-applicable repairs in this plan.</p>`}
     ${manual.length ? `<h3>Tier B/C - manual or engineering decision</h3>
@@ -723,6 +731,17 @@ function bind() {
   });
   const apply = $("#applyrepairs");
   if (apply) apply.addEventListener("click", applyRepairs);
+  const fn = $("#fixnext");
+  if (fn) fn.addEventListener("click", fixNext);
+  const sa = $("#selectallrepairs");
+  if (sa) sa.addEventListener("click", () => {
+    $$(".repair-cb").forEach((cb) => { (cb as HTMLInputElement).checked = !(cb as HTMLInputElement).disabled; });
+    toast("Selected all proposed repairs");
+  });
+  $$("[data-preview-repair]").forEach((b) => b.addEventListener("click", () => {
+    const a = (S.job?.repair_plan || []).find((x: any) => x.id === (b as HTMLElement).dataset.previewRepair);
+    if (a) showRepairPreview(a);
+  }));
   $$("[data-undo-txn]").forEach((b) => b.addEventListener("click", async () => {
     if (!(await confirmModal("Undo this repair and restore the previous findings state?"))) return;
     try { await apiPost(`/api/jobs/${S.jobId}/repairs/undo`, { txn_id: (b as HTMLElement).dataset.undoTxn }); toast("Repair undone"); await loadJob(S.jobId, true); } catch (e: any) { toast(e.message, true); }
@@ -814,6 +833,39 @@ async function applyRepairs() {
     await loadJob(S.jobId, true);
   } catch (e: any) { toast(e.message, true); }
   finally { if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = "Approve and apply selected repairs"; } }
+}
+
+async function fixNext() {
+  const auto = (S.job?.repair_plan || []).filter((a: any) => a.auto_applicable && a.status !== "applied");
+  if (!auto.length) { toast("No auto-applicable repairs remaining.", true); return; }
+  $$(".repair-cb").forEach((cb) => { (cb as HTMLInputElement).checked = false; });
+  const target = auto[0];
+  const cb = document.querySelector(`.repair-cb[value="${target.id}"]`) as HTMLInputElement | null;
+  if (cb) cb.checked = true;
+  toast(`Fixing next: ${target.title}`);
+  await applyRepairs();
+}
+
+function showRepairPreview(a: any) {
+  const overlay = document.createElement("div");
+  overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;z-index:200;";
+  const box = document.createElement("div");
+  box.style.cssText = "background:#0f172a;border:1px solid #334155;border-radius:12px;padding:20px;max-width:560px;width:92%;color:#e2e8f0;box-shadow:0 20px 60px rgba(0,0,0,.5);max-height:80vh;overflow:auto;";
+  const findings = (S.findings || []).filter((f: any) => (a.finding_ids || []).includes(f.id));
+  box.innerHTML = `
+    <h3 style="margin:0 0 10px">Repair preview</h3>
+    <div class="muted small" style="margin-bottom:8px">${esc(a.tier)} &middot; ${esc(a.risk)} risk &middot; ${esc(a.status)}</div>
+    <div style="margin-bottom:8px"><b>${esc(a.title)}</b></div>
+    <div class="small" style="margin-bottom:8px">${esc(a.description)}</div>
+    <div class="small mono" style="margin-bottom:8px">File: ${esc(a.file)}${a.params?.line ? ` &middot; line ${esc(String(a.params.line))}` : ""}</div>
+    ${a.params && Object.keys(a.params).length ? `<div class="small muted" style="margin-bottom:8px">Params: <span class="mono">${esc(JSON.stringify(a.params))}</span></div>` : ""}
+    ${findings.length ? `<div class="small" style="margin-top:8px"><b>Affected findings (${findings.length})</b><ul style="margin:4px 0 0 16px">${findings.map((f: any) => `<li>${esc(f.title)} <span class="muted">(${esc(f.check_id)})</span></li>`).join("")}</ul></div>` : ""}
+    <div style="display:flex;justify-content:flex-end;margin-top:14px"><button id="rp-close" class="primary">Close</button></div>`;
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  box.querySelector("#rp-close")!.addEventListener("click", close);
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
 }
 
 function confirmModal(message: string): Promise<boolean> {
