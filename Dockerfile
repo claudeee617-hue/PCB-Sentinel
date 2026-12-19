@@ -3,7 +3,7 @@
 # Native KiCad ERC/DRC stays BLOCKED in this image (no kicad-cli 9); internal checks,
 # ngspice simulation, repairs and reports all work.
 # Build:  docker build -t pcb-sentinel:1.4 .
-# Run:    docker run --rm -p 8000:8000 -v pcb_sentinel_data:/data pcb-sentinel:1.4
+# Run:    docker run --rm -p 127.0.0.1:8000:8000 -v pcb_sentinel_data:/data pcb-sentinel:1.4
 # Open:   http://127.0.0.1:8000
 
 # ---------- frontend build ----------

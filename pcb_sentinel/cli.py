@@ -113,6 +113,10 @@ def cmd_verify(args) -> int:
 
 def cmd_serve(args) -> int:
     import uvicorn
+    if args.host in ("0.0.0.0", "::"):
+        print("WARNING: binding to all interfaces (" + args.host + "). "
+              "Use 127.0.0.1 for local-only access; ensure a trusted network and auth before exposing.",
+              file=sys.stderr)
     uvicorn.run("pcb_sentinel.api.main:app", host=args.host, port=args.port, log_level="info")
     return 0
 

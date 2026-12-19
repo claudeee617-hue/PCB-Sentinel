@@ -36,10 +36,31 @@ STORE = Store(DATA_DIR)
 RUNNING: dict[str, dict] = {}
 RUNNING_LOCK = threading.Lock()
 
+MAX_CONCURRENT_JOBS = max(1, int(os.environ.get("PCB_SENTINEL_MAX_CONCURRENT_JOBS", "2")))
+MAX_QUEUED_JOBS = max(0, int(os.environ.get("PCB_SENTINEL_MAX_QUEUED_JOBS", "8")))
+JOB_SEMAPHORE = threading.Semaphore(MAX_CONCURRENT_JOBS)
+QUEUED_COUNT = {"n": 0}
+QUEUED_LOCK = threading.Lock()
+
+def _allowed_origins() -> list[str]:
+    raw = os.environ.get("PCB_SENTINEL_CORS_ORIGINS", "")
+    out: list[str] = []
+    if raw.strip():
+        out.extend(o.strip() for o in raw.split(",") if o.strip())
+    # Local-first defaults: same machine, common dev ports.
+    for host in ("localhost", "127.0.0.1"):
+        for port in ("", "3000", "5173", "8000", "8080"):
+            origin = f"http://{host}" + (f":{port}" if port else "")
+            if origin not in out:
+                out.append(origin)
+    return out
+
+
 app = FastAPI(title="PCB Sentinel", version=__version__)
 app.add_middleware(
-    CORSMiddleware, allow_origins=["*"], allow_credentials=False,
-    allow_methods=["*"], allow_headers=["*"],
+    CORSMiddleware, allow_origins=_allowed_origins(), allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
 )
 
 
@@ -83,6 +104,16 @@ def health():
 @app.get("/api/toolchain")
 def toolchain():
     return detect_toolchain()
+
+
+@app.get("/api/queue")
+def queue_status():
+    with RUNNING_LOCK:
+        running = [jid for jid, e in RUNNING.items() if e.get("thread") is not None and getattr(e["thread"], "is_alive", lambda: False)()]
+    with QUEUED_LOCK:
+        queued = QUEUED_COUNT["n"]
+    return {"max_concurrent": MAX_CONCURRENT_JOBS, "max_queued": MAX_QUEUED_JOBS,
+            "running": len(running), "running_ids": running, "queued": queued}
 
 
 @app.get("/api/profiles")
@@ -229,6 +260,12 @@ def create_job(pid: str, body: JobBody):
     else:
         manifest = rec["manifest"]
     candidate = rec["selected_candidate"]
+    # Bounded queue: reject early when overloaded.
+    with QUEUED_LOCK:
+        active = sum(1 for e in RUNNING.values() if e.get("thread") is not None and getattr(e["thread"], "is_alive", lambda: False)())
+        if active + QUEUED_COUNT["n"] >= MAX_CONCURRENT_JOBS + MAX_QUEUED_JOBS:
+            raise HTTPException(status_code=503, detail="Too many jobs queued; try again later.")
+        QUEUED_COUNT["n"] += 1
     cancel_ev = threading.Event()
     with RUNNING_LOCK:
         RUNNING[job.id] = {"cancel": cancel_ev, "thread": None}
@@ -239,15 +276,27 @@ def create_job(pid: str, body: JobBody):
             STORE.save_job(job.to_dict())
 
     def worker():
+        acquired = False
         try:
+            if cancel_ev.is_set():
+                job.status = "cancelled"
+                STORE.save_job(job.to_dict())
+                return
+            JOB_SEMAPHORE.acquire()
+            acquired = True
             report_dir = _job_dir(job.id) / "report"
             run_job(job, pdir, active_dir, manifest, candidate, options=options,
                     on_event=on_event, cancel_cb=cancel_ev.is_set,
                     toolchain=detect_toolchain(), report_dir=report_dir)
         finally:
+            if acquired:
+                JOB_SEMAPHORE.release()
             STORE.save_job(job.to_dict())
             with RUNNING_LOCK:
                 RUNNING.pop(job.id, None)
+            with QUEUED_LOCK:
+                if QUEUED_COUNT["n"] > 0:
+                    QUEUED_COUNT["n"] -= 1
 
     th = threading.Thread(target=worker, name=f"job-{job.id}", daemon=True)
     with RUNNING_LOCK:

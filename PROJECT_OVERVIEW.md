@@ -80,6 +80,17 @@ Install them with `bash scripts/setup_sandbox_tools.sh` (needs root).
 ```
 Expected: 41 passed, 1 warning (with real tools); 39 passed, 2 skipped (without).
 
+## Status matrix (P0 reliability)
+
+| Item | Status |
+| --- | --- |
+| P0.1 CORS/origin allowlist + Docker bind docs + 0.0.0.0 warning | Implemented |
+| P0.2 Bounded job queue + back-pressure (503) + /api/queue | Implemented |
+| P0.3 Reproducible frontend build (npm ci + tsc + vite) in CI | Implemented |
+| P0.4 Playwright browser E2E smoke (optional CI job) | Added, NOT TESTED locally |
+| P0.5 Real-tool validation (KiCad 9 + ngspice) in CI | Implemented |
+| P0.6 Documentation/version reconciliation | In progress |
+
 ## Links
 - Repo: https://github.com/claudeee617-hue/PCB-Sentinel
 - CI run: https://github.com/claudeee617-hue/PCB-Sentinel/actions/runs/50505293156
