@@ -110,3 +110,37 @@ jobs:
       - name: Stop container
         if: always()
         run: docker rm -f pcb-sentinel || true
+
+  e2e:
+    name: Playwright browser smoke (optional)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Python
+        run: python -m pip install -e ".[dev]"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Install Playwright
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Start API
+        run: |
+          nohup .venv/bin/pcb-sentinel serve --host 127.0.0.1 --port 8000 > /tmp/api.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/api/health >/dev/null && break; sleep 1; done
+      - name: Run E2E
+        working-directory: frontend
+        run: npx playwright test
+      - name: Stop API
+        if: always()
+        run: pkill -f "pcb-sentinel serve" || true
