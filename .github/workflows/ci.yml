@@ -89,8 +89,13 @@ jobs:
             sleep 2
           done
           cat /tmp/health.json
-          grep -q '"version": "1.4.0"' /tmp/health.json
-          grep -q '"status": "ok"' /tmp/health.json
+          python3 - <<'PY'
+          import json
+          h = json.load(open('/tmp/health.json'))
+          assert h['status'] == 'ok', h
+          assert h['version'] == '1.4.0', h
+          print('health:', h['status'], h['version'])
+          PY
           curl -fsS http://127.0.0.1:8000/ | grep -q 'PCB Sentinel'
           curl -fsS http://127.0.0.1:8000/api/toolchain > /tmp/toolchain.json
           python3 - <<'PY'
