@@ -1,0 +1,87 @@
+# PCB Sentinel - Project Overview (v1.4.0)
+
+## What this project is
+PCB Sentinel is a software-first PCB verification, simulation and constrained auto-repair
+tool for KiCad projects. It reads a KiCad project archive, runs many checks, simulates
+circuits, plans repairs, and shows results in a dashboard and reports.
+
+Repository: https://github.com/claudeee617-hue/PCB-Sentinel
+License: MIT (holder: claudeee617-hue, year 2026)
+
+## What it does
+- Parses KiCad schematics (.kicad_sch), PCBs (.kicad_pcb), Gerber, Excellon, BOM,
+  placement, 3D models and .kicad_pro files.
+- Runs schematic checks, PCB checks, cross-artifact checks, DFM checks (silk text,
+  solder mask bridge, per-pad mask margins, via tenting) and electrical analysis.
+- Runs native ERC/DRC through KiCad 9+ when available (KiCad 7 is reported as
+  BLOCKED with the correct reason).
+- Simulates circuits with ngspice (SPICE). Active parts without SPICE models are
+  marked INCONCLUSIVE, not PASS.
+- Plans repairs in three tiers:
+  - Tier A: deterministic repairs.
+  - Tier B: constrained deterministic repairs (silk width, via size, dangling stub,
+    mask margin).
+  - Tier C: high-risk edits (pad net assignment).
+- All auto-applied repairs go through approval, diff, regression revalidation and
+  undo. Repairs work on copies, never on the uploaded source.
+- Produces reports (HTML, JSON, result bundle zip) and a gate decision
+  (PASS / HOLD / FAIL).
+- Serves a dashboard ("Aurora" UI) built with vanilla TypeScript + Vite.
+- CLI commands: `doctor`, `verify`, `serve`.
+
+## What never happens
+- A missing tool is never reported as PASS. It is reported as BLOCKED.
+- Estimates are labeled `analytically_estimated`.
+- Source files are never edited in place.
+
+## Stack
+- Backend: Python 3.12, FastAPI, pytest.
+- Frontend: vanilla TypeScript + Vite.
+- Tools: KiCad 9+ (ERC/DRC), ngspice (SPICE).
+- CI: GitHub Actions (4 jobs: tests, frontend, real-tools, docker).
+- Container: Docker image with ngspice and the built dashboard.
+
+## What has been done (v1.3 -> v1.4)
+- v1.3: DFM mask/silk checks, Tier B/C repairs, staged kicad-cli (chroot wrapper
+  support), Aurora dashboard, tests (test_v13_features.py).
+- v1.4: Dockerfile + .dockerignore, GitHub Actions CI, version bump to 1.4.0,
+  README/AGENTS cleanup, release v1.4.0 on GitHub.
+- Real tools verified: KiCad 9.0.3 and ngspice 42. Tests: 41 passed, 0 skipped.
+  DemoBoard real run: 61 native ERC + 24 native DRC, ngspice RC simulation,
+  gate HOLD (exit code 2).
+- Browser flow verified: DemoBoard import -> Deep run -> 30 checks
+  (13 FAIL / 15 WARNING / 3 BLOCKED / 2 INCONCLUSIVE), HOLD, 7 auto repairs,
+  apply + toast + undo, board/sim views, no page errors.
+- CI: all 4 jobs green on run 50505293156.
+- Docker image smoke test: health 1.4.0, ngspice.available true, dashboard HTML
+  contains "PCB Sentinel".
+- GitHub repo polished: description, topics, MIT LICENSE, release v1.4.0 with
+  zip asset.
+
+## How to run
+```
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+(cd frontend && npm ci && npm run build)
+.venv/bin/pcb-sentinel doctor
+.venv/bin/pcb-sentinel verify samples/DemoBoard.zip --profile Deep --out out/demo --bundle
+.venv/bin/pcb-sentinel serve --host 0.0.0.0 --port 8000
+```
+Real tools need env vars:
+```
+export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9
+export PCB_SENTINEL_NGSPICE=/usr/local/bin/ngspice
+```
+Install them with `bash scripts/setup_sandbox_tools.sh` (needs root).
+
+## Tests
+```
+.venv/bin/pytest -q
+```
+Expected: 41 passed, 1 warning (with real tools); 39 passed, 2 skipped (without).
+
+## Links
+- Repo: https://github.com/claudeee617-hue/PCB-Sentinel
+- CI run: https://github.com/claudeee617-hue/PCB-Sentinel/actions/runs/50505293156
+- Release: https://github.com/claudeee617-hue/PCB-Sentinel/releases/tag/v1.4.0
+- Zip asset: https://github.com/claudeee617-hue/PCB-Sentinel/releases/download/v1.4.0/PCB_Sentinel_v1_4.zip
