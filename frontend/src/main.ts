@@ -1,0 +1,878 @@
+import "./style.css";
+import { apiGet, apiPost, uploadZip, esc, pct, num, toast } from "./api";
+import { mountBoard, findingXY } from "./boardView";
+import { drawWaveform, drawDrillMap } from "./charts";
+
+const ICON_PATHS: Record<string, string> = {
+  import: '<path d="M12 16V5"/><path d="m7 10 5-5 5 5"/><path d="M4 19h16"/>',
+  project: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  live: '<path d="M2 12h4l3-7 5 14 3-7h5"/>',
+  results: '<path d="M12 3 5 6v6c0 4 3 6.5 7 9 4-2.5 7-5 7-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  board: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  manufacturing: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  assembly: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  simulation: '<path d="M3 12c2 0 2-6 4-6s2 12 4 12 2-10 4-10 2 4 6 4"/>',
+  reports: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+};
+const LOGO = `<svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#818cf8"/></linearGradient></defs><path d="M13 6v-3M20 6v-3M27 6v-3M13 37v-3M20 37v-3M27 37v-3M6 13h-3M6 20h-3M6 27h-3M37 13h-3M37 20h-3M37 27h-3" stroke="url(#lg)" stroke-width="1.8" stroke-linecap="round"/><rect x="6.5" y="6.5" width="27" height="27" rx="8" stroke="url(#lg)" stroke-width="2" fill="rgba(34,211,238,.08)"/><rect class="m-chip" x="13" y="13" width="14" height="14" rx="3.5" fill="url(#lg)"/><circle cx="20" cy="20" r="2.4" fill="#06121e"/></svg>`;
+const icon = (id: string) => `<span class="ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[id] || ""}</svg></span>`;
+
+/** Animate number count-ups and bar fills after a view renders. */
+function runAnimations(root: ParentNode = document) {
+  const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  root.querySelectorAll<HTMLElement>("[data-count]").forEach((el) => {
+    const target = Number(el.dataset.count || 0);
+    const suffix = el.dataset.suffix || "";
+    if (reduce || !isFinite(target)) { el.textContent = String(target) + suffix; return; }
+    const start = performance.now();
+    const dur = 750;
+    const step = (t: number) => {
+      const p = Math.min(1, (t - start) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = String(Math.round(target * eased)) + suffix;
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+  root.querySelectorAll<HTMLElement>("[data-fill]").forEach((el) => {
+    const w = el.dataset.fill || "0";
+    el.style.width = "0%";
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.width = w + "%"; }));
+  });
+}
+
+const S: any = {
+  view: "import",
+  profiles: null,
+  toolchain: null,
+  projects: [],
+  project: null,
+  projectDetail: null,
+  candidates: [],
+  lastImport: null,
+  jobId: localStorage.getItem("sentinel_jobId") || "",
+  job: null,
+  findings: [],
+  ir: null,
+  waveforms: null,
+  history: [],
+  selectedFindingId: "",
+  selectedTxnId: "",
+  filter: { state: "", severity: "", text: "" },
+  stream: null,
+  lastSeq: 0,
+  live: null,
+  run: { profile: "Deep", manufacturer: "generic-2layer", options: "" },
+  board: { zoom: 1, panX: 0, panY: 0, layers: {}, selectedFindingId: "" },
+  simCircuit: "",
+  boardCleanup: null,
+};
+
+const $ = (sel: string) => document.querySelector(sel) as HTMLElement | null;
+const $$ = (sel: string) => Array.from(document.querySelectorAll(sel)) as HTMLElement[];
+const view = () => S.view;
+
+const VIEWS = [
+  ["import", "Import project"],
+  ["project", "Project & run"],
+  ["live", "Live run"],
+  ["results", "Results & repair"],
+  ["board", "PCB viewer"],
+  ["manufacturing", "Gerber & drill"],
+  ["assembly", "BOM & placement"],
+  ["simulation", "Simulation"],
+  ["reports", "Reports & history"],
+];
+
+function needsJob(v: string) {
+  return ["live", "results", "board", "manufacturing", "assembly", "simulation", "reports"].includes(v);
+}
+
+function badge(state: string) {
+  return `<span class="badge b-${esc(state)}">${esc(state)}</span>`;
+}
+
+function setView(v: string) {
+  if (needsJob(v) && !S.jobId) { toast("Import a project and run verification first.", true); return; }
+  S.view = v;
+  render();
+}
+
+async function refreshProjects() {
+  try {
+    const d = await apiGet("/api/projects");
+    S.projects = d.projects || [];
+  } catch (e: any) { toast(e.message, true); }
+}
+
+async function refreshMeta() {
+  try {
+    S.profiles = await apiGet("/api/profiles");
+    S.toolchain = await apiGet("/api/toolchain");
+  } catch (e: any) { toast(e.message, true); }
+}
+
+async function openProject(pid: string) {
+  try {
+    const d = await apiGet(`/api/projects/${pid}`);
+    S.project = d.project;
+    S.projectDetail = d;
+    S.candidates = d.project.candidates || [];
+    S.history = d.jobs || [];
+    const jobs = d.jobs || [];
+    if (jobs.length) {
+      await loadJob(jobs[0].id, false);
+    } else {
+      S.view = "project";
+    }
+  } catch (e: any) { toast(e.message, true); }
+}
+
+function flattenFindings(job: any): any[] {
+  const out: any[] = [];
+  for (const c of job?.checks || []) {
+    for (const f of c.findings || []) {
+      out.push({ ...f, check_name: c.name });
+    }
+  }
+  return out;
+}
+
+async function loadJob(jid: string, goView = true) {
+  if (S.stream) { S.stream.close(); S.stream = null; }
+  try {
+    const d = await apiGet(`/api/jobs/${jid}`);
+    S.job = d.job;
+    S.jobId = jid;
+    localStorage.setItem("sentinel_jobId", jid);
+    S.findings = flattenFindings(S.job);
+    S.ir = null;
+    S.waveforms = null;
+    if (S.job.status === "completed") {
+      try { S.ir = (await apiGet(`/api/jobs/${jid}/ir`)).ir; } catch { /* ignore */ }
+      try { S.waveforms = (await apiGet(`/api/jobs/${jid}/waveforms`)).waveforms; } catch { /* ignore */ }
+      if (goView) S.view = "results";
+      else if (S.view === "live") S.view = "results";
+    } else if (S.job.status === "running" || S.job.status === "queued") {
+      if (goView) S.view = "live";
+      startStream(jid);
+    } else {
+      if (goView) S.view = "results";
+    }
+    render();
+  } catch (e: any) { toast(e.message, true); }
+}
+
+function startStream(jid: string) {
+  if (S.stream) { S.stream.close(); S.stream = null; }
+  S.lastSeq = 0;
+  S.live = { percent: 0, stages: S.job?.stages || [], checks: S.job?.checks || [], events: [] };
+  const es = new EventSource(`/api/jobs/${jid}/stream?after=0`);
+  S.stream = es;
+  es.onmessage = (ev) => {
+    let data: any;
+    try { data = JSON.parse(ev.data); } catch { return; }
+    if (data.type === "stage" && data.stage) {
+      const st = S.live.stages.find((s: any) => s.id === data.stage.id);
+      if (st) Object.assign(st, data.stage); else S.live.stages.push(data.stage);
+      renderLive();
+    } else if (data.type === "progress") {
+      S.live.percent = data.progress?.percent ?? S.live.percent;
+      S.live.progress = data.progress;
+      renderLive();
+    } else if (data.type === "check" && data.check) {
+      S.live.checks.push(data.check);
+      renderLive();
+    } else if (data.type === "done") {
+      es.close();
+      S.stream = null;
+      loadJob(jid, true);
+      refreshProjects();
+    }
+  };
+  es.onerror = () => {
+    // fall back to polling once
+    if (es.readyState === EventSource.CLOSED) return;
+  };
+}
+
+function liveSummary() {
+  return S.live || { percent: S.job?.progress?.percent || 0, stages: S.job?.stages || [], checks: S.job?.checks || [], progress: S.job?.progress || {} };
+}
+
+// ---------------- views ----------------
+
+function importView() {
+  const imp = S.lastImport;
+  return `
+  <h1>Import a KiCad project</h1>
+  <p class="sub">Upload one complete project ZIP. PCB Sentinel validates the archive, unpacks it into an isolated read-only workspace, and inventories every artifact. Source files stay on this machine.</p>
+  <div class="card">
+    <div class="dropzone" id="dropzone">
+      <div class="dz-icon"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></div>
+      <b>Drop your KiCad project ZIP here</b>
+      <div class="muted" style="margin:8px 0">or click to browse files</div>
+      <input type="file" id="zipfile" accept=".zip,application/zip" style="display:none" />
+      <div class="hint">Limit: 100 MB compressed, 300 MB expanded, 3000 files. Path traversal, symlinks, encrypted and bomb archives are rejected.</div>
+      <div class="upbar" id="upbar" style="display:none"><i id="upfill"></i></div>
+      <div id="uploadprog" class="hint" style="margin-top:8px"></div>
+    </div>
+  </div>
+  ${imp ? importResultHtml(imp) : ""}
+  <div class="card">
+    <h2>Recent projects</h2>
+    ${S.projects.length ? `<table><tr><th>Project</th><th>Status</th><th>Files</th><th>Created</th><th></th></tr>
+      ${S.projects.map((p: any) => `<tr><td><b>${esc(p.name)}</b><div class="muted small">${esc(p.zip_name)}</div></td>
+      <td><span class="badge ${p.status === "ready" ? "b-PASS" : "b-WARNING"}">${esc(p.status)}</span></td>
+      <td>${p.files}</td><td class="muted">${esc(p.created_at)}</td>
+      <td><button class="ghost small" data-open-project="${esc(p.id)}">Open</button></td></tr>`).join("")}</table>`
+      : `<p class="muted">No projects imported yet.</p>`}
+  </div>`;
+}
+
+function importResultHtml(imp: any) {
+  const p = imp.project;
+  const caps = imp.import.capabilities || {};
+  const man = imp.manifest || [];
+  const multi = imp.candidates && imp.candidates.length > 1;
+  return `
+  <div class="card">
+    <h2>Imported: ${esc(p.name)}</h2>
+    <div class="chips" style="margin-bottom:10px">
+      ${Object.keys(caps).map((k) => `<span class="chip ${caps[k] ? "on" : "off"}">${esc(k)}</span>`).join("")}
+    </div>
+    <div class="muted small" style="margin-bottom:10px">Status: <b>${esc(imp.status)}</b> &middot; ${imp.import.files} files &middot; SHA-256 of ZIP: <span class="mono">${esc(p.zip_sha256 || "").slice(0, 16)}…</span>
+    ${imp.import.missing_optional?.length ? ` &middot; Missing optional artifacts: ${esc(imp.import.missing_optional.join(", "))}` : ""}</div>
+    ${multi ? `<h3>Multiple project candidates found - choose one</h3>
+      <div class="row">${imp.candidates.map((c: any) => `<div class="card col" style="margin:0">
+        <b>${esc(c.name)}</b> <span class="muted small">(${esc(c.root) || "."})</span>
+        <div class="muted small">project: ${esc(c.files.project || "-")}<br>schematic: ${esc(c.files.schematic || "missing")}<br>pcb: ${esc(c.files.pcb || "missing")}</div>
+        <div style="margin-top:8px"><button class="primary small" data-select-cand="${esc(c.id)}" data-pid="${esc(p.id)}">Select and continue</button></div>
+      </div>`).join("")}</div>` : `<button class="primary" data-open-project="${esc(p.id)}">Open project and run checks</button>`}
+    <details style="margin-top:14px"><summary class="muted small" style="cursor:pointer">Import manifest (${man.length} files)</summary>
+      <table style="margin-top:8px"><tr><th>File</th><th>Type</th><th>Role</th><th>Size</th><th>Status</th><th>SHA-256</th></tr>
+      ${man.slice(0, 200).map((m: any) => `<tr><td class="mono">${esc(m.path)}</td><td>${esc(m.type)}</td><td>${esc(m.role)}</td><td>${m.size}</td><td>${esc(m.status)}</td><td class="mono muted">${esc(m.sha256).slice(0, 12)}…</td></tr>`).join("")}
+      </table>
+    </details>
+  </div>`;
+}
+
+function projectView() {
+  const p = S.project;
+  if (!p) return `<h1>Project</h1><p class="sub">No project open. Import a project ZIP first.</p><button class="primary" data-nav="import">Go to import</button>`;
+  const needsSel = p.status === "needs_selection" || !p.selected_candidate;
+  const tc = S.toolchain || {};
+  return `
+  <h1>${esc(p.name)}</h1>
+  <p class="sub">${esc(p.status)} &middot; ${p.manifest.length} files &middot; selected candidate: <b>${esc(p.selected_candidate?.name || "none")}</b>${p.working_dir ? ` &middot; working copy: <span class="mono">${esc(p.working_dir)}</span>` : ""}</p>
+  ${needsSel ? `<div class="card"><h2>Choose the project to analyze</h2>
+    <div class="row">${p.candidates.map((c: any) => `<div class="card col" style="margin:0"><b>${esc(c.name)}</b><div class="muted small">${esc(c.files.project || "")}<br>${esc(c.files.schematic || "no schematic")}<br>${esc(c.files.pcb || "no pcb")}</div>
+    <div style="margin-top:8px"><button class="primary small" data-select-cand="${esc(c.id)}" data-pid="${esc(p.id)}">Use this project</button></div></div>`).join("")}</div></div>` : ""}
+  <div class="split">
+    <div class="card">
+      <h2>Run verification</h2>
+      <label class="field">Verification profile
+        <select id="profile">
+          ${Object.keys(S.profiles?.profiles || {}).map((k) => `<option value="${esc(k)}" ${S.run.profile === k ? "selected" : ""}>${esc(k)} - ${esc(S.profiles.profiles[k].description)}</option>`).join("")}
+        </select>
+      </label>
+      <label class="field">Fabrication profile
+        <select id="manufacturer">
+          ${Object.keys(S.profiles?.manufacturers || {}).map((k) => `<option value="${esc(k)}" ${S.run.manufacturer === k ? "selected" : ""}>${esc(k)} - ${esc(S.profiles.manufacturers[k].name)} v${esc(S.profiles.manufacturers[k].version)}</option>`).join("")}
+        </select>
+      </label>
+      <label class="field">Run options (JSON, optional)
+        <textarea id="runoptions" placeholder='{"net_currents": {"+5V": 0.2}, "high_speed_nets": [], "stackup": {"er": 4.3, "h_mm": 0.2, "t_mm": 0.035, "type": "microstrip"}, "supply_voltage_v": 5}'>${esc(S.run.options)}</textarea>
+      </label>
+      <div class="muted small" style="margin-bottom:10px">Useful options: <span class="mono">net_currents</span> (voltage-drop estimate), <span class="mono">stackup</span> (impedance), <span class="mono">high_speed_nets</span> (return paths), <span class="mono">checks</span> (Custom profile).</div>
+      <button class="primary" id="startjob" ${needsSel ? "disabled" : ""}>Start verification</button>
+      ${S.jobId ? ` <button class="ghost" data-nav="results">Open last result</button>` : ""}
+    </div>
+    <div class="card">
+      <h2>Toolchain doctor</h2>
+      <table><tr><th>Tool</th><th>Available</th><th>Version</th></tr>
+      ${Object.keys(tc).map((k) => `<tr><td>${esc(k)}</td><td>${tc[k].available ? badge("PASS") : badge("BLOCKED")}</td><td>${esc(tc[k].version || "-")}</td></tr>`).join("")}
+      </table>
+      <div class="hint" style="margin-top:8px">${Object.values(tc).map((t: any) => t.note).filter(Boolean).map(esc).join("<br>")}</div>
+      <h3>Source manifest</h3>
+      <div class="muted small">${p.manifest.length} files inventoried. Design hashes:
+      ${Object.entries(p.manifest.filter((m: any) => ["kicad_pcb", "kicad_schematic", "kicad_project_settings"].includes(m.type)).reduce((a: any, m: any) => { a[m.path] = m.sha256; return a; }, {})).map(([k, v]: any) => `<div class="mono">${esc(String(k))}: ${esc(String(v).slice(0, 16))}…</div>`).join("") || "<span class='muted'>none</span>"}</div>
+    </div>
+  </div>
+  <div class="card"><h2>Job history for this project</h2>
+    ${S.history.length ? `<table><tr><th>Job</th><th>Profile</th><th>Status</th><th>Gate</th><th>Created</th><th></th></tr>
+      ${S.history.map((j: any) => `<tr><td class="mono">${esc(j.id)}</td><td>${esc(j.profile)}</td><td>${esc(j.status)}</td><td>${gateBadge(j.gate)}</td><td class="muted">${esc(j.created_at)}</td><td><button class="ghost small" data-open-job="${esc(j.id)}">Open</button></td></tr>`).join("")}</table>`
+      : `<p class="muted">No jobs yet.</p>`}
+  </div>`;
+}
+
+function gateBadge(gate: string) {
+  if (!gate) return `<span class="muted">-</span>`;
+  const cls = gate === "HOLD" ? "FAIL" : (gate === "REVIEW REQUIRED" ? "WARNING" : "PASS");
+  return `<span class="badge b-${cls}">${esc(gate)}</span>`;
+}
+
+function liveView() {
+  const L = liveSummary();
+  const pr = L.progress || {};
+  const stages = L.stages || [];
+  const checks = L.checks || [];
+  const counts = pr.counts || {};
+  return `
+  <h1>Live verification ${S.job ? `&middot; <span class="mono">${esc(S.jobId)}</span>` : ""}</h1>
+  <p class="sub">Progress is computed from completed work units (checks planned against eligible items), not an animation timer.</p>
+  <div class="card">
+    <div class="runhero">
+      <div class="scanner"><div class="ring"></div><div class="ring r2"></div><div class="ring r3"></div><div class="core"></div><div class="pct">${Math.round(L.percent || 0)}%</div></div>
+      <div class="runmeta">
+        <div class="current">${esc(pr.current_check || "Starting...")}</div>
+        <div class="scanline"><i style="width:${Math.min(100, L.percent || 0)}%"></i></div>
+        <div class="muted small">Completed checks: ${pr.completed_checks ?? 0} / ${pr.total_checks ?? (S.job?.progress?.total_checks ?? 0)} &middot; Work units: ${pr.completed_units ?? 0} / ${pr.total_units ?? 0}
+        &middot; ETA: ${pr.eta_seconds === null || pr.eta_seconds === undefined ? "estimating" : num(pr.eta_seconds, 0) + " s"}</div>
+      </div>
+    </div>
+    <div class="chips" style="margin-top:12px">${Object.keys(counts).filter((k) => counts[k]).map((k) => `${badge(k)} <span class="small">${counts[k]}</span>`).join(" ")}</div>
+    ${S.job && S.job.status !== "completed" ? `<div style="margin-top:12px"><button class="danger small" id="canceljob">Cancel job</button></div>` : ""}
+  </div>
+  <div class="split">
+    <div class="card"><h2>Stages</h2>
+      ${stages.map((st: any) => `<div class="stage ${esc(st.state)}"><span>${esc(st.name)}</span><span class="muted">${esc(st.state)}${st.message ? " - " + esc(st.message) : ""}</span></div>`).join("")}
+    </div>
+    <div class="card"><h2>Checks completed</h2>
+      ${checks.length ? checks.map((c: any) => `<div class="checkline">${badge(c.state)}<span class="name">${esc(c.name || c.check_id)}</span><span class="muted">${c.findings ?? ""}</span></div>`).join("") : `<p class="muted small">Waiting for the first check...</p>`}
+    </div>
+  </div>`;
+}
+
+function filteredFindings() {
+  const f = S.filter;
+  return S.findings.filter((x: any) => {
+    if (f.state && x.state !== f.state) return false;
+    if (f.severity && x.severity !== f.severity) return false;
+    if (f.text) {
+      const hay = `${x.title} ${x.explanation} ${x.check_id} ${JSON.stringify(x.refs || {})}`.toLowerCase();
+      if (!hay.includes(f.text.toLowerCase())) return false;
+    }
+    return true;
+  });
+}
+
+function findingDetail(f: any) {
+  if (!f) return `<div class="card detail"><h2>Finding detail</h2><p class="muted">Select a finding to see evidence, explanation and repair options.</p></div>`;
+  const r = f.refs || {};
+  const loc = [];
+  if (r.ref) loc.push(`ref ${r.ref}${r.pin ? "." + r.pin : ""}`);
+  if (r.net) loc.push(`net ${r.net}`);
+  if (r.net_a) loc.push(`net A ${r.net_a}`);
+  if (r.net_b) loc.push(`net B ${r.net_b}`);
+  if (Array.isArray(r.nets)) loc.push(`nets ${r.nets.join(", ")}`);
+  if (r.layer) loc.push(`layer ${r.layer}`);
+  if (r.x !== undefined && r.x !== null) loc.push(`at (${num(r.x)}, ${num(r.y)})`);
+  const actions = (S.job?.repair_plan || []).filter((a: any) => (a.finding_ids || []).includes(f.id));
+  return `<div class="card detail">
+    <div class="meta" style="margin-bottom:6px">${badge(f.state)} <span class="sev-${esc(f.severity)}" style="font-weight:700">${esc(f.severity)}</span> <span class="muted small">${esc(f.check_name || f.check_id)} &middot; ${esc(f.id)}</span></div>
+    <h2 style="margin-bottom:6px">${esc(f.title)}</h2>
+    <div class="kv">
+      ${f.explanation ? `<div class="k">Explanation</div><div>${esc(f.explanation)}</div>` : ""}
+      ${f.why_it_matters ? `<div class="k">Why it matters</div><div>${esc(f.why_it_matters)}</div>` : ""}
+      ${f.observed !== null && f.observed !== undefined ? `<div class="k">Observed</div><div>${esc(String(f.observed))} ${esc(f.unit || "")}</div>` : ""}
+      ${f.expected !== null && f.expected !== undefined ? `<div class="k">Expected / limit</div><div>${esc(String(f.expected))} ${esc(f.unit || "")}</div>` : ""}
+      ${loc.length ? `<div class="k">Location</div><div>${esc(loc.join("; "))}</div>` : ""}
+      ${f.evidence ? `<div class="k">Evidence</div><div>${esc(f.evidence)} <span class="muted">(${esc(f.evidence_type || "")})</span></div>` : ""}
+      ${f.confidence ? `<div class="k">Confidence</div><div>${esc(f.confidence)}</div>` : ""}
+      ${f.source_file ? `<div class="k">Source</div><div class="mono">${esc(f.source_file)}${f.source_line ? ":" + f.source_line : ""}</div>` : ""}
+      ${f.suggested_fix ? `<div class="k">Suggested fix</div><div>${esc(f.suggested_fix)}${f.repair_tier ? ` <span class="muted">(Tier ${esc(f.repair_tier)})</span>` : ""}</div>` : ""}
+      ${f.revalidation ? `<div class="k">Revalidation</div><div>${esc(f.revalidation)}</div>` : ""}
+    </div>
+    ${actions.length ? `<h3>Repair options</h3>${actions.map((a: any) => `<div class="small" style="margin-bottom:4px">${esc(a.title)} <span class="muted">(Tier ${esc(a.tier)}, ${a.auto_applicable ? "auto-applicable" : "manual"}) - ${esc(a.status)}</span></div>`).join("")}` : ""}
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+      ${findingXY(f) && S.ir?.board ? `<button class="ghost small" id="showonboard" data-fid="${esc(f.id)}">Show on board</button>` : ""}
+      ${f.repair_tier ? `<span class="muted small">Tier ${esc(f.repair_tier)} repair - approve it in the repair plan.</span>` : ""}
+    </div>
+  </div>`;
+}
+
+function resultsView() {
+  const job = S.job;
+  if (!job) return `<h1>Results</h1><p class="sub">No job loaded.</p>`;
+  const gate = job.gate || (job.status === "running" ? "RUNNING" : "");
+  const gcls = gate === "HOLD" ? "HOLD" : gate === "SOFTWARE CHECKS PASSED" ? "PASS" : "REVIEW";
+  const cov = job.coverage || {};
+  const sel = S.findings.find((f: any) => f.id === S.selectedFindingId);
+  const list = filteredFindings();
+  const auto = (job.repair_plan || []).filter((a: any) => a.auto_applicable);
+  const manual = (job.repair_plan || []).filter((a: any) => !a.auto_applicable);
+  const txns = job.repair_txns || [];
+  return `
+  <h1>Results &middot; ${esc(S.project?.name || "")}</h1>
+  <p class="sub">Job <span class="mono">${esc(job.id)}</span> &middot; profile <b>${esc(job.profile)}</b> &middot; ${esc(job.status)}</p>
+  ${gate && gate !== "RUNNING" ? `<div class="gate gate-${gcls}">${esc(gate)}<small>${esc(job.gate_reason || "")}</small></div>` : ""}
+  ${(() => {
+    const checks = job.checks || [];
+    const fc: Record<string, number> = {};
+    for (const f of S.findings) fc[f.state] = (fc[f.state] || 0) + 1;
+    const errors = fc.FAIL || 0, warns = fc.WARNING || 0, blocked = (fc.BLOCKED || 0) + (fc.INCONCLUSIVE || 0) + (fc.UNSUPPORTED || 0);
+    const ran = checks.filter((c: any) => c.state !== "NOT_RUN").length;
+    const passed = checks.filter((c: any) => c.state === "PASS").length;
+    return `<div class="kpis">
+      <div class="stat info"><div class="label">Checks run</div><div class="value"><span data-count="${ran}">${ran}</span><span style="font-size:16px;color:var(--muted);font-weight:600"> / ${checks.length}</span></div><div class="meta">${passed} passed clean</div></div>
+      <div class="stat err"><div class="label">Errors</div><div class="value" data-count="${errors}">${errors}</div><div class="meta">blocking findings (FAIL)</div></div>
+      <div class="stat warn"><div class="label">Warnings</div><div class="value" data-count="${warns}">${warns}</div><div class="meta">review before release</div></div>
+      <div class="stat blocked"><div class="label">Not verified</div><div class="value" data-count="${blocked}">${blocked}</div><div class="meta">blocked / inconclusive</div></div>
+      <div class="stat ok"><div class="label">Clean checks</div><div class="value" data-count="${passed}">${passed}</div><div class="meta">no findings</div></div>
+      <div class="stat info"><div class="label">Gate</div><div class="value" style="font-size:19px;letter-spacing:0;margin-top:10px">${esc(gate || "PENDING")}</div><div class="meta">${esc(job.profile || "")} profile</div></div>
+    </div>`;
+  })()}
+  <div class="card">
+    <h2>Coverage <span class="muted small" style="font-weight:500;letter-spacing:0">work completion ratios, not a correctness probability</span></h2>
+    <div class="grid">
+      ${[["Rule coverage", "rule_coverage"], ["Net connectivity coverage", "net_connectivity_coverage"], ["Route geometry coverage", "route_geometry_coverage"], ["Simulation coverage", "simulation_coverage"], ["Model coverage", "model_coverage"]].map(([label, key]) => {
+        const v = cov[key];
+        const w = v === null || v === undefined ? 0 : Math.round(Math.max(0, Math.min(1, v)) * 100);
+        return `<div><b class="small">${label}</b><div class="bar"><div data-fill="${w}"></div></div><span class="muted small">${pct(v, 1)}</span></div>`;
+      }).join("")}
+    </div>
+    <div class="muted small" style="margin-top:8px">Checks ran: ${cov.checks_ran ?? 0} / ${cov.checks_selected ?? 0}. ${esc(cov.note || "")}</div>
+  </div>
+  <div class="row">
+    <div class="card col">
+      <h2>Findings</h2>
+      <div class="toolbar">
+        <select id="fstate"><option value="">All states</option>${["FAIL", "WARNING", "BLOCKED", "INCONCLUSIVE", "PASS", "NOT_APPLICABLE", "UNSUPPORTED", "NOT_RUN"].map((s) => `<option ${S.filter.state === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+        <select id="fsev"><option value="">All severities</option>${["CRITICAL", "ERROR", "WARNING", "INFO"].map((s) => `<option ${S.filter.severity === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+        <input type="text" id="ftext" placeholder="Search findings" value="${esc(S.filter.text)}" />
+        <span class="muted small">${list.length} of ${S.findings.length}</span>
+      </div>
+      <div style="max-height:520px;overflow-y:auto" id="findinglist">
+        ${list.length ? list.map((f: any) => `<div class="finding ${f.id === S.selectedFindingId ? "sel" : ""}" data-fid="${esc(f.id)}">
+          <div class="meta">${badge(f.state)} <span class="sev-${esc(f.severity)}" style="font-weight:700">${esc(f.severity)}</span> <span>${esc(f.check_name || f.check_id)}</span></div>
+          <div class="t">${esc(f.title)}</div>
+          ${f.explanation ? `<div class="expl">${esc(f.explanation)}</div>` : ""}
+        </div>`).join("") : `<p class="muted">No findings match the filter.</p>`}
+      </div>
+    </div>
+    <div class="col">${findingDetail(sel)}</div>
+  </div>
+  <div class="card">
+    <h2>Repair plan</h2>
+    <p class="hint">Tier A and Tier B actions are deterministic edits. Tier C actions (pad net assignment) change connectivity and are high risk. Every action runs in a new working copy after your approval; the original upload is never changed. All selected checks are re-run and the repair is rejected if it introduces new errors.</p>
+    ${auto.length ? `<h3>Auto-applicable repairs - Tier A/B and constrained Tier C (approval required)</h3>
+      <table><tr><th></th><th>Action</th><th>File</th><th>Risk</th></tr>
+      ${auto.map((a: any) => `<tr><td><input type="checkbox" class="repair-cb" value="${esc(a.id)}" ${a.status === "applied" ? "disabled" : ""} /></td>
+      <td><b>${esc(a.title)}</b><div class="muted small">${esc(a.description)}</div>${a.status !== "proposed" ? `<span class="badge b-${a.status === "applied" ? "PASS" : "WARNING"}">${esc(a.status)}</span>` : ""}</td>
+      <td class="mono small">${esc(a.file)}</td><td>${esc(a.risk)}</td></tr>`).join("")}</table>
+      <div style="margin-top:10px"><button class="primary" id="applyrepairs">Approve and apply selected repairs</button></div>`
+      : `<p class="muted">No auto-applicable repairs in this plan.</p>`}
+    ${manual.length ? `<h3>Tier B/C - manual or engineering decision</h3>
+      <details><summary class="muted small" style="cursor:pointer">${manual.length} suggested manual actions</summary>
+      <table style="margin-top:8px"><tr><th>Tier</th><th>Suggestion</th></tr>
+      ${manual.slice(0, 60).map((a: any) => `<tr><td>${esc(a.tier)}</td><td>${esc(a.title)}</td></tr>`).join("")}</table></details>` : ""}
+    ${txns.length ? `<h3>Repair transactions</h3>
+      ${txns.map((t: any) => `<div class="card" style="background:var(--panel2);margin-bottom:8px">
+        <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div><b class="mono">${esc(t.id)}</b> <span class="badge b-${t.status === "applied" ? "PASS" : (t.status === "undone" ? "WARNING" : "FAIL")}">${esc(t.status)}</span> <span class="muted small">${esc(t.timestamp)}</span></div>
+          <div>${t.status === "applied" ? `<button class="danger small" data-undo-txn="${esc(t.id)}">Undo repair</button>` : ""}
+          <button class="ghost small" data-toggle-txn="${esc(t.id)}">Show diff</button></div>
+        </div>
+        <ul class="small" style="margin:6px 0">${(t.actions || []).map((a: any) => `<li>${esc(a.title)} (Tier ${esc(a.tier)})</li>`).join("")}</ul>
+        ${t.regression?.rejected_reason ? `<div class="small sev-ERROR">${esc(t.regression.rejected_reason)}</div>` : ""}
+        <div class="small muted">Resolved: ${t.regression?.resolved_findings?.length || 0} &middot; new findings: ${t.regression?.new_findings?.length || 0} &middot; new errors: ${t.regression?.new_errors?.length || 0} &middot; gate after: ${esc(t.after_gate || "-")}</div>
+        <div id="diff-${esc(t.id)}" style="display:none"><pre class="diff">${(t.diff || "").split("\n").map((l: string) => `<span class="${l.startsWith("+") ? "add" : (l.startsWith("-") ? "del" : "")}">${esc(l)}</span>`).join("\n")}</pre></div>
+      </div>`).join("")}` : ""}
+  </div>
+  <div class="card">
+    <h2>All checks</h2>
+    <table><tr><th>Check</th><th>State</th><th>Findings</th><th>Message</th><th>Evidence</th><th>Duration</th></tr>
+    ${(job.checks || []).map((c: any) => `<tr data-jumpcheck="${esc(c.check_id)}" style="cursor:pointer"><td><b>${esc(c.name)}</b><div class="muted mono">${esc(c.check_id)}</div></td><td>${badge(c.state)}</td><td>${(c.findings || []).length}</td><td class="small">${esc(c.message)}</td><td class="small muted">${esc(c.evidence_type)}</td><td class="small">${num(c.duration_ms, 0)} ms</td></tr>`).join("")}
+    </table>
+  </div>`;
+}
+
+function boardView() {
+  const ir = S.ir;
+  if (!ir || !ir.board) return `<h1>PCB viewer</h1><p class="sub">No board geometry available.</p>`;
+  const b = ir.board;
+  const layers: string[] = b.copper_layers || [];
+  const boardFindings = S.findings.filter((f: any) => findingXY(f));
+  return `
+  <h1>PCB viewer &middot; ${esc(b.file)}</h1>
+  <p class="sub">Drag to pan, scroll to zoom, click a colored marker to open the issue. Highlighted traces belong to the selected net.</p>
+  <div class="toolbar">
+    ${layers.map((l) => `<button class="chip ${S.board.layers[l] === false ? "off" : "on"}" data-layer="${esc(l)}">${esc(l)}</button>`).join("")}
+    <button class="ghost small" id="fitboard">Fit view</button>
+    <span class="muted small">${b.footprints.length} footprints &middot; ${b.tracks.length} tracks &middot; ${b.vias.length} vias &middot; ${b.pads.length} pads &middot; outline ${b.outline_bbox ? b.outline_bbox.map((v: number) => num(v, 1)).join(" x ") + " mm" : "missing"}</span>
+  </div>
+  <div class="split">
+    <div><canvas id="boardcanvas"></canvas></div>
+    <div>
+      <div class="card"><h2>Issues on board (${boardFindings.length})</h2>
+        <div style="max-height:300px;overflow-y:auto">
+        ${boardFindings.map((f: any) => `<div class="checkline" data-fid="${esc(f.id)}" style="cursor:pointer">${badge(f.state)}<span class="name">${esc(f.title)}</span></div>`).join("") || `<p class="muted small">No located findings.</p>`}
+        </div>
+      </div>
+      <div id="boarddetail">${findingDetail(S.findings.find((f: any) => f.id === S.board.selectedFindingId))}</div>
+    </div>
+  </div>`;
+}
+
+function manufacturingView() {
+  const ir = S.ir;
+  if (!ir) return `<h1>Gerber & drill</h1><p class="sub">No manufacturing data.</p>`;
+  const gerbers = ir.gerbers || [];
+  const drills = ir.drills || [];
+  return `
+  <h1>Gerber & drill inspection</h1>
+  <p class="sub">Parsed fabrication outputs. Native design files stay the source of design intent; exports are validated as the files a fabricator would receive.</p>
+  <div class="card"><h2>Gerber layers (${gerbers.length})</h2>
+    <table><tr><th>File</th><th>Layer</th><th>Units</th><th>Extents (mm)</th><th>Draws</th><th>Flashes</th><th>Regions</th><th>Draw length</th><th>Warnings</th></tr>
+    ${gerbers.map((g: any) => `<tr><td class="mono">${esc(g.file)}</td><td>${g.layer ? `<span class="chip on">${esc(g.layer)}</span>` : `<span class="badge b-INCONCLUSIVE">ambiguous</span>`}</td><td>${esc(g.units)}</td>
+    <td class="mono small">${g.extents ? g.extents.map((v: number) => num(v, 2)).join(", ") : "-"}</td><td>${g.stats.draws}</td><td>${g.stats.flashes}</td><td>${g.stats.regions}</td><td>${num(g.stats.draw_length_mm, 2)} mm</td><td class="small muted">${esc((g.warnings || []).join("; "))}</td></tr>`).join("")}
+    </table></div>
+  <div class="card"><h2>Drill files (${drills.length})</h2>
+    <table><tr><th>File</th><th>Plating</th><th>Source</th><th>Units / format</th><th>Tools</th><th>Hits</th><th>Slots</th><th>Extents</th></tr>
+    ${drills.map((d: any) => `<tr><td class="mono">${esc(d.file)}</td><td>${d.plating === "ambiguous" ? `<span class="badge b-INCONCLUSIVE">ambiguous</span>` : `<span class="badge b-${d.plating === "PTH" ? "PASS" : "WARNING"}">${esc(d.plating)}</span>`}</td><td>${esc(d.plating_source)}</td><td>${esc(d.units)} ${esc(d.format)}</td>
+    <td class="small">${Object.entries(d.tools || {}).map(([k, v]: any) => `${esc(k)}=${num(v, 2)}mm`).join(", ")}</td><td>${(d.hits || []).length}</td><td>${(d.slots || []).length}</td><td class="mono small">${d.extents ? d.extents.map((v: number) => num(v, 2)).join(", ") : "-"}</td></tr>`).join("")}
+    </table></div>
+  <div class="card"><h2>Drill map</h2><canvas id="drillcanvas"></canvas></div>`;
+}
+
+function assemblyView() {
+  const ir = S.ir;
+  if (!ir) return `<h1>BOM & placement</h1><p class="sub">No assembly data.</p>`;
+  return `
+  <h1>BOM & pick-and-place reconciliation</h1>
+  <p class="sub">Parsed assembly artifacts compared with PCB footprints in the results checks.</p>
+  <div class="row">
+    <div class="card col"><h2>BOM lines (${(ir.bom || []).length})</h2>
+      <table><tr><th>Refs</th><th>Value</th><th>Footprint</th><th>MPN</th><th>Qty</th></tr>
+      ${(ir.bom || []).map((l: any) => `<tr><td>${esc(l.refs.join(", "))}</td><td>${esc(l.value)}</td><td class="small">${esc(l.footprint)}</td><td class="small">${esc(l.mpn)}</td><td>${l.qty}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No BOM file</td></tr>`}
+      </table></div>
+    <div class="card col"><h2>Placement rows (${(ir.placements || []).length})</h2>
+      <table><tr><th>Ref</th><th>X</th><th>Y</th><th>Rot</th><th>Side</th></tr>
+      ${(ir.placements || []).map((r: any) => `<tr><td>${esc(r.ref)}</td><td>${num(r.x)}</td><td>${num(r.y)}</td><td>${num(r.rot, 1)}</td><td>${esc(r.side)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No placement file</td></tr>`}
+      </table></div>
+  </div>
+  <div class="card"><h2>PCB footprints (${(ir.board?.footprints || []).length})</h2>
+    <table><tr><th>Ref</th><th>Value</th><th>Footprint</th><th>X</th><th>Y</th><th>Rot</th><th>Side</th><th>3D model</th></tr>
+    ${(ir.board?.footprints || []).map((f: any) => `<tr><td><b>${esc(f.ref)}</b></td><td>${esc(f.value)}</td><td class="small">${esc(f.fp_name)}</td><td>${num(f.x, 2)}</td><td>${num(f.y, 2)}</td><td>${num(f.rot, 1)}</td><td>${esc(f.side)}</td>
+    <td class="small">${(f.models || []).map((m: any) => `${esc(m.path)} ${m.exists ? badge("PASS") : badge("FAIL")}`).join("<br>") || "<span class='muted'>none</span>"}</td></tr>`).join("")}
+    </table></div>`;
+}
+
+function simulationView() {
+  const wfs = S.waveforms || {};
+  const keys = Object.keys(wfs);
+  if (!keys.length) {
+    return `<h1>Simulation viewer</h1><p class="sub">No simulated or analytically estimated circuits in this run.</p>
+    <div class="card"><p class="muted">Run the <b>Deep</b> or <b>High-Speed</b> profile to enable passive circuit extraction. If ngspice is not installed, circuits are computed with analytical estimates and clearly labeled as estimates.</p></div>`;
+  }
+  if (!S.simCircuit || !wfs[S.simCircuit]) S.simCircuit = keys[0];
+  const wf = wfs[S.simCircuit];
+  return `
+  <h1>Simulation viewer</h1>
+  <p class="sub">Every result is labeled as simulated, analytically estimated, static geometry check or physically measured. Software results are not physical measurements.</p>
+  <div class="card">
+    <div class="toolbar">
+      <label class="small muted">Circuit <select id="simselect">${keys.map((k) => `<option value="${esc(k)}" ${S.simCircuit === k ? "selected" : ""}>${esc(wfs[k].title || k)}</option>`).join("")}</select></label>
+      <span class="badge b-${wf.source === "simulated" ? "PASS" : "WARNING"}">${esc(wf.source)}</span>
+    </div>
+    <canvas id="wavecanvas"></canvas>
+    <div class="row" style="margin-top:12px">
+      <div class="col"><h3>Metrics</h3><div class="kv">${Object.entries(wf.metrics || {}).map(([k, v]: any) => `<div class="k">${esc(k)}</div><div class="mono">${esc(typeof v === "number" ? v.toPrecision(6) : String(v))}</div>`).join("")}</div></div>
+      <div class="col"><h3>Assumptions and limits</h3><ul class="small muted">${(wf.assumptions || []).map((a: string) => `<li>${esc(a)}</li>`).join("")}<li>Evidence type: ${esc(wf.evidence_type || wf.source)}</li></ul></div>
+    </div>
+  </div>`;
+}
+
+function reportsView() {
+  const job = S.job;
+  if (!job) return `<h1>Reports</h1><p class="sub">No job loaded.</p>`;
+  const jid = esc(job.id);
+  const ready = job.status === "completed";
+  return `
+  <h1>Reports & history</h1>
+  <p class="sub">Every report includes scope, coverage, tool versions, input hashes and limitations. Report file hashes are stored with the job.</p>
+  <div class="card"><h2>Download</h2>
+    <div class="toolbar">
+      ${ready ? `<a href="/api/jobs/${jid}/report?format=html" target="_blank"><button class="primary">HTML report</button></a>
+      <a href="/api/jobs/${jid}/report?format=pdf" target="_blank"><button class="ghost">PDF report</button></a>
+      <a href="/api/jobs/${jid}/report?format=json" target="_blank"><button class="ghost">JSON report</button></a>
+      <a href="/api/jobs/${jid}/report?format=csv" target="_blank"><button class="ghost">Findings CSV</button></a>
+      <a href="/api/jobs/${jid}/bundle"><button class="primary">Result bundle ZIP</button></a>` : `<span class="muted">Reports are available after the job completes.</span>`}
+    </div>
+    <div class="kv small">${Object.entries(job.report_hashes || {}).map(([k, v]: any) => `<div class="k">${esc(k)}</div><div class="mono muted">${esc(String(v))}</div>`).join("")}</div>
+  </div>
+  <div class="card"><h2>Input hashes (SHA-256)</h2>
+    <table><tr><th>File</th><th>SHA-256</th></tr>${Object.entries(job.input_hashes || {}).sort().map(([k, v]: any) => `<tr><td class="mono">${esc(String(k))}</td><td class="mono muted">${esc(String(v).slice(0, 20))}…</td></tr>`).join("")}</table></div>
+  <div class="card"><h2>Job history</h2>
+    <table><tr><th>Job</th><th>Profile</th><th>Status</th><th>Gate</th><th>Finished</th><th></th></tr>
+    ${(S.history.length ? S.history : []).map((j: any) => `<tr><td class="mono">${esc(j.id)}</td><td>${esc(j.profile)}</td><td>${esc(j.status)}</td><td>${gateBadge(j.gate)}</td><td class="muted small">${esc(j.finished_at || "")}</td><td><button class="ghost small" data-open-job="${esc(j.id)}">Open</button></td></tr>`).join("") || `<tr><td colspan="6" class="muted">No jobs yet.</td></tr>`}
+    </table></div>`;
+}
+
+// ---------------- render & bindings ----------------
+
+function render() {
+  if (S.boardCleanup) { S.boardCleanup(); S.boardCleanup = null; }
+  let mainHtml = "";
+  switch (view()) {
+    case "import": mainHtml = importView(); break;
+    case "project": mainHtml = projectView(); break;
+    case "live": mainHtml = liveView(); break;
+    case "results": mainHtml = resultsView(); break;
+    case "board": mainHtml = boardView(); break;
+    case "manufacturing": mainHtml = manufacturingView(); break;
+    case "assembly": mainHtml = assemblyView(); break;
+    case "simulation": mainHtml = simulationView(); break;
+    case "reports": mainHtml = reportsView(); break;
+    default: mainHtml = importView();
+  }
+  const navBtn = ([id, label]: string[]) => `<button class="navbtn ${S.view === id ? "active" : ""}" data-nav="${id}" ${needsJob(id) && !S.jobId ? "disabled" : ""}>${icon(id)}<span class="lbl">${label}</span>${id === "results" && S.findings.length ? `<span class="navpill">${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length}</span>` : ""}</button>`;
+  const nav = `<div class="nav-group">Workspace</div>${VIEWS.slice(0, 3).map(navBtn).join("")}<div class="nav-group">Analysis</div>${VIEWS.slice(3).map(navBtn).join("")}`;
+  const tc = S.toolchain || {};
+  const toolChips = ["kicad-cli", "ngspice"].map((k) => {
+    const t = tc[k];
+    if (!t) return "";
+    const v = t.available ? String(t.version || "").split(" ")[0] : "not installed";
+    return `<span class="toolchip ${t.available ? "on" : "off"}" title="${esc(t.note || t.version || k)}"><i></i>${esc(k)} &middot; ${esc(v)}</span>`;
+  }).join("");
+  const currentLabel = VIEWS.find((v) => v[0] === S.view)?.[1] || "";
+  const topbar = `<div class="topbar"><div class="crumb"><span class="slash">/</span><b>${esc(S.project?.name || "No project")}</b><span class="slash">/</span><span>${esc(currentLabel)}</span></div>${toolChips}${S.jobId ? `<span class="toolchip on"><i></i>job ${esc(S.jobId)}</span>` : ""}</div>`;
+  const app = $("#app")!;
+  app.innerHTML = `<div class="sidebar">\n      <div class="brand">${LOGO}
+      <div class="logo">PCB <span>Sentinel</span><small>verification cockpit</small></div></div>
+      <div class="tagline">Verify what can be verified in software. Never hide an untested condition.</div>
+      ${nav}
+      <div class="side-foot"><span class="dot"></span>Local-first &middot; files stay here<br>No fake PASS. No 100% guarantee.</div>
+    </div>
+    <div class="main" id="mainwrap">${topbar}<div class="content view-enter" id="main">${mainHtml}</div></div>`;
+  bind();
+  runAnimations($("#main") || document);
+  if (S.view === "simulation") drawSim();
+  if (S.view === "board") mountBoardActive();
+  if (S.view === "manufacturing") drawDrills();
+}
+
+function renderLive() {
+  if (S.view !== "live") return;
+  const main = $("#main");
+  if (!main) return;
+  main.innerHTML = liveView();
+  bind();
+}
+
+function bind() {
+  $$("[data-nav]").forEach((b) => b.addEventListener("click", () => { S.view = (b as HTMLElement).dataset.nav; render(); }));
+  $$("[data-open-project]").forEach((b) => b.addEventListener("click", async () => { await openProject((b as HTMLElement).dataset.openProject!); }));
+  $$("[data-open-job]").forEach((b) => b.addEventListener("click", async () => { await loadJob((b as HTMLElement).dataset.openJob!, true); }));
+  $$("[data-select-cand]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const pid = (b as HTMLElement).dataset.pid!;
+      const cid = (b as HTMLElement).dataset.selectCand!;
+      await apiPost(`/api/projects/${pid}/select`, { candidate_id: cid });
+      await openProject(pid);
+      S.view = "project"; render();
+      toast("Project selected");
+    } catch (e: any) { toast(e.message, true); }
+  }));
+  const dz = $("#dropzone");
+  const input = $("#zipfile") as HTMLInputElement | null;
+  if (dz && input) {
+    dz.addEventListener("click", () => input.click());
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault(); dz.classList.remove("drag");
+      const f = (e as DragEvent).dataTransfer?.files?.[0];
+      if (f) doImport(f);
+    });
+    input.addEventListener("change", () => { if (input.files?.[0]) doImport(input.files[0]); });
+  }
+  const start = $("#startjob");
+  if (start) start.addEventListener("click", startJob);
+  const cancel = $("#canceljob");
+  if (cancel) cancel.addEventListener("click", async () => { try { await apiPost(`/api/jobs/${S.jobId}/cancel`, {}); toast("Cancellation requested"); } catch (e: any) { toast(e.message, true); } });
+  // results filters
+  const fs = $("#fstate") as HTMLSelectElement | null;
+  if (fs) fs.addEventListener("change", () => { S.filter.state = fs.value; render(); });
+  const fsev = $("#fsev") as HTMLSelectElement | null;
+  if (fsev) fsev.addEventListener("change", () => { S.filter.severity = fsev.value; render(); });
+  const ft = $("#ftext") as HTMLInputElement | null;
+  if (ft) {
+    ft.addEventListener("change", () => { S.filter.text = ft.value; render(); });
+    ft.addEventListener("keydown", (e) => { if (e.key === "Enter") { S.filter.text = ft.value; render(); } });
+  }
+  $$("#findinglist .finding, [data-fid]").forEach((el) => el.addEventListener("click", (ev) => {
+    const fid = (el as HTMLElement).dataset.fid;
+    if (!fid) return;
+    if (S.view === "board") {
+      S.board.selectedFindingId = fid;
+      $("#boarddetail")!.innerHTML = findingDetail(S.findings.find((f: any) => f.id === fid));
+      mountBoardActive();
+      return;
+    }
+    S.selectedFindingId = fid;
+    render();
+  }));
+  const sob = $("#showonboard");
+  if (sob) sob.addEventListener("click", () => {
+    S.board.selectedFindingId = (sob as HTMLElement).dataset.fid!;
+    S.board.zoom = 1.6; S.board.panX = 0; S.board.panY = 0;
+    S.view = "board"; render();
+  });
+  const apply = $("#applyrepairs");
+  if (apply) apply.addEventListener("click", applyRepairs);
+  $$("[data-undo-txn]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Undo this repair and restore the previous findings state?")) return;
+    try { await apiPost(`/api/jobs/${S.jobId}/repairs/undo`, { txn_id: (b as HTMLElement).dataset.undoTxn }); toast("Repair undone"); await loadJob(S.jobId, true); } catch (e: any) { toast(e.message, true); }
+  }));
+  $$("[data-toggle-txn]").forEach((b) => b.addEventListener("click", () => {
+    const el = document.getElementById("diff-" + (b as HTMLElement).dataset.toggleTxn);
+    if (el) el.style.display = el.style.display === "none" ? "block" : "none";
+  }));
+  $$("[data-jumpcheck]").forEach((tr) => tr.addEventListener("click", () => {
+    S.filter = { state: "", severity: "", text: "" };
+    const cid = (tr as HTMLElement).dataset.jumpcheck!;
+    S.findings = flattenFindings(S.job);
+    const first = S.findings.find((f: any) => f.check_id === cid && f.state !== "PASS"); 
+    if (first) S.selectedFindingId = first.id;
+    render();
+  }));
+  $$("[data-layer]").forEach((b) => b.addEventListener("click", () => {
+    const l = (b as HTMLElement).dataset.layer!;
+    S.board.layers[l] = S.board.layers[l] === false ? true : false;
+    render();
+  }));
+  const fit = $("#fitboard");
+  if (fit) fit.addEventListener("click", () => { S.board.zoom = 1; S.board.panX = 0; S.board.panY = 0; render(); });
+  const simsel = $("#simselect") as HTMLSelectElement | null;
+  if (simsel) simsel.addEventListener("change", () => { S.simCircuit = simsel.value; render(); });
+}
+
+async function doImport(file: File) {
+  if (!file.name.toLowerCase().endsWith(".zip")) { toast("Upload one complete project ZIP file.", true); return; }
+  const prog = $("#uploadprog");
+  const upbar = $("#upbar"); const upfill = $("#upfill");
+  if (prog) prog.textContent = "Uploading...";
+  if (upbar) upbar.style.display = "block";
+  try {
+    const data = await uploadZip(file, (p) => { if (prog) prog.textContent = `Uploading ${p}%`; if (upfill) upfill.style.width = `${p}%`; });
+    S.lastImport = data;
+    await refreshProjects();
+    if (data.status === "ready") {
+      S.project = data.project;
+      toast("Project imported and inventory complete");
+      await openProject(data.project.id);
+      S.view = "project";
+    } else {
+      S.view = "import";
+    }
+    render();
+  } catch (e: any) {
+    toast(e.message, true);
+    if (prog) prog.textContent = "";
+    if (upbar) upbar.style.display = "none";
+  }
+}
+
+async function startJob() {
+  if (!S.project) return;
+  S.run.profile = ($("#profile") as HTMLSelectElement)?.value || S.run.profile;
+  S.run.manufacturer = ($("#manufacturer") as HTMLSelectElement)?.value || S.run.manufacturer;
+  S.run.options = ($("#runoptions") as HTMLTextAreaElement)?.value || "";
+  let options: any = {};
+  if (S.run.options.trim()) {
+    try { options = JSON.parse(S.run.options); }
+    catch (e) { toast("Run options must be valid JSON.", true); return; }
+  }
+  const startBtn = $("#startjob") as HTMLButtonElement | null;
+  if (startBtn) { startBtn.disabled = true; startBtn.textContent = "Starting verification..."; }
+  try {
+    const r = await apiPost(`/api/projects/${S.project.id}/jobs`, { profile: S.run.profile, manufacturer: S.run.manufacturer, options });
+    S.jobId = r.job_id;
+    S.job = null;
+    S.findings = [];
+    S.view = "live";
+    render();
+    await loadJob(r.job_id, true);
+  } catch (e: any) { toast(e.message, true); if (startBtn) { startBtn.disabled = false; startBtn.textContent = "Start verification"; } }
+}
+
+async function applyRepairs() {
+  const ids = $$(".repair-cb:checked").map((el) => (el as HTMLInputElement).value);
+  if (!ids.length) { toast("Select at least one repair action.", true); return; }
+  const applyBtn = $("#applyrepairs") as HTMLButtonElement | null;
+  if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = "Applying and revalidating..."; }
+  if (!confirm(`Apply ${ids.length} repair(s) to a NEW working copy? The original upload is not modified. Affected checks will re-run and the repair is rejected if it adds new errors.`)) return;
+  try {
+    const r = await apiPost(`/api/jobs/${S.jobId}/repairs/apply`, { action_ids: ids, approve: true });
+    const t = r.transaction;
+    if (t.status === "applied") toast("Repair applied and revalidated");
+    else toast("Repair rejected: " + (t.regression?.rejected_reason || "new errors introduced"), true);
+    await loadJob(S.jobId, true);
+  } catch (e: any) { toast(e.message, true); if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = "Approve and apply selected repairs"; } }
+}
+
+function mountBoardActive() {
+  const canvas = $("#boardcanvas") as HTMLCanvasElement | null;
+  if (!canvas || !S.ir?.board) return;
+  const located = S.findings.filter((f: any) => findingXY(f));
+  // layer defaults
+  for (const l of S.ir.board.copper_layers || []) if (S.board.layers[l] === undefined) S.board.layers[l] = true;
+  S.board.selectedFindingId = S.board.selectedFindingId || S.selectedFindingId;
+  S.boardCleanup = mountBoard(canvas, S.ir, located, S.board, (f) => {
+    if (!f) return;
+    S.board.selectedFindingId = f.id;
+    S.selectedFindingId = f.id;
+    const d = $("#boarddetail");
+    if (d) d.innerHTML = findingDetail(f);
+    mountBoardActive();
+  });
+}
+
+function drawSim() {
+  const canvas = $("#wavecanvas") as HTMLCanvasElement | null;
+  const wfs = S.waveforms || {};
+  if (canvas && wfs[S.simCircuit]) drawWaveform(canvas, wfs[S.simCircuit]);
+}
+
+function drawDrills() {
+  const canvas = $("#drillcanvas") as HTMLCanvasElement | null;
+  if (canvas && S.ir) drawDrillMap(canvas, S.ir);
+}
+
+function bootStatus(text: string, pct?: number) {
+  const st = document.getElementById("boot-status");
+  if (st) st.textContent = text;
+  const bar = document.getElementById("boot-bar");
+  if (bar && pct !== undefined) bar.style.width = pct + "%";
+}
+
+async function boot() {
+  bootStatus("Checking toolchain and local workspace", 24);
+  await refreshMeta();
+  bootStatus("Inventorying saved projects", 52);
+  await refreshProjects();
+  bootStatus("Restoring last session", 76);
+  if (S.jobId) {
+    try { await loadJob(S.jobId, false); } catch { S.jobId = ""; }
+    if (S.job && ["completed", "failed", "cancelled"].includes(S.job.status)) S.view = "results";
+    else if (S.job) S.view = "live";
+  }
+  bootStatus("Ready", 100);
+  render();
+  const el = document.getElementById("boot");
+  if (el) {
+    const elapsed = performance.now() - ((window as any).__bootStart || performance.now());
+    const wait = Math.max(300, 1200 - elapsed);
+    setTimeout(() => { el.classList.add("hide"); setTimeout(() => el.remove(), 700); }, wait);
+  }
+}
+
+window.addEventListener("resize", () => {
+  if (S.view === "simulation") drawSim();
+  if (S.view === "board") mountBoardActive();
+  if (S.view === "manufacturing") drawDrills();
+});
+
+boot();

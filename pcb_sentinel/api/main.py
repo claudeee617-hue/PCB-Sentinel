@@ -1,0 +1,476 @@
+"""FastAPI application: local-first API and dashboard server."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import threading
+from pathlib import Path
+
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .. import __version__
+from ..engine import bundle as bundle_mod
+from ..engine import repair as repair_mod
+from ..engine import reports as reports_mod
+from ..engine.checks import REGISTRY
+from ..engine.orchestrator import (
+    STAGES, build_ir_summary, run_job,
+)
+from ..engine.profiles import MANUFACTURER_PROFILES, PROFILES, DEFAULT_MANUFACTURER
+from ..intake import (
+    ArchiveRejected, build_manifest, discover_candidates, extract_zip_safe, inspect_zip, sha256_file,
+)
+from ..models import Job, new_id, now_iso
+from ..parsers import load_project
+from ..store import Store, job_from_dict
+from ..tools import detect_toolchain
+
+DATA_DIR = Path(os.environ.get("PCB_SENTINEL_DATA", Path.cwd() / "data")).resolve()
+STORE = Store(DATA_DIR)
+RUNNING: dict[str, dict] = {}
+RUNNING_LOCK = threading.Lock()
+
+app = FastAPI(title="PCB Sentinel", version=__version__)
+app.add_middleware(
+    CORSMiddleware, allow_origins=["*"], allow_credentials=False,
+    allow_methods=["*"], allow_headers=["*"],
+)
+
+
+def _project_dir(pid: str) -> Path:
+    return DATA_DIR / "projects" / pid
+
+
+def _job_dir(jid: str) -> Path:
+    return DATA_DIR / "jobs" / jid
+
+
+def _project_summary(rec: dict) -> dict:
+    cand = rec.get("selected_candidate") or {}
+    return {
+        "id": rec["id"], "name": rec["name"], "created_at": rec["created_at"],
+        "status": rec["status"], "zip_name": rec.get("zip_name", ""),
+        "zip_sha256": rec.get("zip_sha256", ""), "files": len(rec.get("manifest", [])),
+        "selected_candidate": cand.get("name", ""), "working_dir": rec.get("working_dir", ""),
+        "import": rec.get("import", {}),
+    }
+
+
+def _job_summary(job: dict) -> dict:
+    return {
+        "id": job["id"], "project_id": job["project_id"], "profile": job["profile"],
+        "status": job["status"], "created_at": job["created_at"], "finished_at": job.get("finished_at", ""),
+        "gate": job.get("gate", ""), "gate_reason": job.get("gate_reason", ""),
+        "progress": job.get("progress", {}), "coverage": job.get("coverage", {}),
+        "checks": [{"check_id": c["check_id"], "name": c["name"], "state": c["state"],
+                    "findings": len(c.get("findings", [])), "message": c.get("message", "")}
+                   for c in job.get("checks", [])],
+        "repair_plan_count": len(job.get("repair_plan", [])),
+    }
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "product": "PCB Sentinel", "version": __version__, "time": now_iso()}
+
+
+@app.get("/api/toolchain")
+def toolchain():
+    return detect_toolchain()
+
+
+@app.get("/api/profiles")
+def profiles():
+    return {
+        "profiles": {k: {"description": v["description"], "checks": v["checks"]} for k, v in PROFILES.items()},
+        "manufacturers": MANUFACTURER_PROFILES,
+        "default_manufacturer": DEFAULT_MANUFACTURER,
+        "checks": [{"id": c.id, "name": c.name, "category": c.category, "description": c.description,
+                    "critical": c.critical, "profiles": list(c.profiles)} for c in REGISTRY.values()],
+        "stages": [{"id": s[0], "name": s[1]} for s in STAGES],
+    }
+
+
+@app.post("/api/projects/import")
+async def import_project(file: UploadFile = File(...)):
+    if not file.filename or not file.filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Upload one complete project ZIP file.")
+    pid = new_id("P-")
+    pdir = _project_dir(pid)
+    pdir.mkdir(parents=True, exist_ok=True)
+    tmp = pdir / "upload.zip"
+    size = 0
+    with open(tmp, "wb") as out:
+        while True:
+            chunk = await file.read(1 << 20)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > 100 * 1024 * 1024:
+                out.close()
+                tmp.unlink(missing_ok=True)
+                shutil.rmtree(pdir, ignore_errors=True)
+                raise HTTPException(status_code=400, detail="Archive exceeds the 100 MB compressed size limit.")
+            out.write(chunk)
+    ok, reason, details = inspect_zip(tmp)
+    if not ok:
+        shutil.rmtree(pdir, ignore_errors=True)
+        return JSONResponse(status_code=400, content={"detail": f"Archive rejected: {reason}", "reason": reason, "details": details})
+    source_dir = pdir / "source"
+    try:
+        extracted, rejected = extract_zip_safe(tmp, source_dir)
+    except ArchiveRejected as e:
+        shutil.rmtree(pdir, ignore_errors=True)
+        return JSONResponse(status_code=400, content={"detail": f"Archive rejected: {e.reason}", "reason": e.reason, "details": e.details})
+    os.chmod(tmp, 0o444)
+    manifest = build_manifest(source_dir)
+    candidates = discover_candidates(source_dir, manifest)
+    types: dict[str, int] = {}
+    for m in manifest:
+        types[m["type"]] = types.get(m["type"], 0) + 1
+    optional = ["kicad_schematic", "kicad_pcb", "gerber", "excellon_drill", "bom", "placement", "step_model", "wrl_model"]
+    missing_optional = [t for t in optional if types.get(t, 0) == 0]
+    rec = {
+        "id": pid, "name": (candidates[0]["name"] if candidates else Path(file.filename).stem),
+        "created_at": now_iso(), "zip_name": file.filename, "zip_sha256": sha256_file(tmp),
+        "source_dir": "source", "manifest": manifest, "candidates": candidates,
+        "selected_candidate": candidates[0] if len(candidates) == 1 else None,
+        "status": "ready" if len(candidates) == 1 else ("needs_selection" if len(candidates) > 1 else "no_project"),
+        "working_dir": "", "txns": [],
+        "import": {
+            "files": len(manifest), "types": types, "missing_optional": missing_optional,
+            "rejected_entries": rejected, "candidates": len(candidates),
+            "capabilities": {
+                "schematic": types.get("kicad_schematic", 0) > 0,
+                "pcb": types.get("kicad_pcb", 0) > 0,
+                "gerber": types.get("gerber", 0) > 0,
+                "drill": types.get("excellon_drill", 0) > 0,
+                "bom": types.get("bom", 0) > 0,
+                "placement": types.get("placement", 0) > 0,
+                "models3d": (types.get("step_model", 0) + types.get("wrl_model", 0)) > 0,
+            },
+        },
+    }
+    STORE.save_project(rec)
+    return {"project": _project_summary(rec), "candidates": candidates, "manifest": manifest,
+            "status": rec["status"], "import": rec["import"]}
+
+
+class SelectBody(BaseModel):
+    candidate_id: str
+
+
+@app.post("/api/projects/{pid}/select")
+def select_candidate(pid: str, body: SelectBody):
+    rec = STORE.get_project(pid)
+    if not rec:
+        raise HTTPException(404, "Project not found")
+    cand = next((c for c in rec["candidates"] if c["id"] == body.candidate_id), None)
+    if not cand:
+        raise HTTPException(404, "Candidate not found")
+    rec["selected_candidate"] = cand
+    rec["name"] = cand["name"]
+    rec["status"] = "ready"
+    STORE.save_project(rec)
+    return {"project": _project_summary(rec), "candidate": cand}
+
+
+@app.get("/api/projects")
+def list_projects():
+    return {"projects": [_project_summary(r) for r in STORE.list_projects()]}
+
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: str):
+    rec = STORE.get_project(pid)
+    if not rec:
+        raise HTTPException(404, "Project not found")
+    jobs = [_job_summary(j) for j in STORE.list_jobs(pid)]
+    return {"project": rec, "jobs": jobs}
+
+
+class JobBody(BaseModel):
+    profile: str = "Standard"
+    manufacturer: str = DEFAULT_MANUFACTURER
+    options: dict = {}
+
+
+@app.post("/api/projects/{pid}/jobs")
+def create_job(pid: str, body: JobBody):
+    rec = STORE.get_project(pid)
+    if not rec:
+        raise HTTPException(404, "Project not found")
+    if rec["status"] == "needs_selection" or not rec.get("selected_candidate"):
+        raise HTTPException(400, "Select a project candidate before running verification.")
+    if body.profile not in PROFILES:
+        raise HTTPException(400, f"Unknown profile: {body.profile}")
+    if body.manufacturer not in MANUFACTURER_PROFILES:
+        raise HTTPException(400, f"Unknown manufacturer profile: {body.manufacturer}")
+    options = dict(body.options or {})
+    options["manufacturer"] = body.manufacturer
+    job = Job(project_id=pid, profile=body.profile, options=options)
+    job.status = "queued"
+    STORE.save_job(job.to_dict())
+    STORE.append_event(job.id, {"type": "queued", "job_id": job.id})
+
+    pdir = _project_dir(pid)
+    active_rel = rec.get("working_dir") or rec.get("source_dir", "source")
+    active_dir = pdir / active_rel
+    if not active_dir.exists():
+        active_dir = pdir / rec.get("source_dir", "source")
+    if rec.get("working_dir"):
+        manifest = build_manifest(active_dir)
+    else:
+        manifest = rec["manifest"]
+    candidate = rec["selected_candidate"]
+    cancel_ev = threading.Event()
+    with RUNNING_LOCK:
+        RUNNING[job.id] = {"cancel": cancel_ev, "thread": None}
+
+    def on_event(ev: dict):
+        STORE.append_event(job.id, ev)
+        if ev.get("type") in ("stage", "check", "done", "queued"):
+            STORE.save_job(job.to_dict())
+
+    def worker():
+        try:
+            report_dir = _job_dir(job.id) / "report"
+            run_job(job, pdir, active_dir, manifest, candidate, options=options,
+                    on_event=on_event, cancel_cb=cancel_ev.is_set,
+                    toolchain=detect_toolchain(), report_dir=report_dir)
+        finally:
+            STORE.save_job(job.to_dict())
+            with RUNNING_LOCK:
+                RUNNING.pop(job.id, None)
+
+    th = threading.Thread(target=worker, name=f"job-{job.id}", daemon=True)
+    with RUNNING_LOCK:
+        RUNNING[job.id]["thread"] = th
+    th.start()
+    return {"job_id": job.id, "status": "queued"}
+
+
+@app.get("/api/jobs")
+def list_jobs(project_id: str | None = None):
+    return {"jobs": [_job_summary(j) for j in STORE.list_jobs(project_id)]}
+
+
+@app.get("/api/jobs/{jid}")
+def get_job(jid: str):
+    job = STORE.get_job(jid)
+    if not job:
+        raise HTTPException(404, "Job not found")
+    return {"job": job}
+
+
+@app.get("/api/jobs/{jid}/events")
+def job_events(jid: str, after: int = 0):
+    if not STORE.get_job(jid):
+        raise HTTPException(404, "Job not found")
+    return {"events": STORE.get_events(jid, after)}
+
+
+@app.get("/api/jobs/{jid}/stream")
+async def job_stream(jid: str, after: int = 0):
+    if not STORE.get_job(jid):
+        raise HTTPException(404, "Job not found")
+
+    async def gen():
+        last = after
+        idle = 0
+        while True:
+            events = STORE.get_events(jid, last)
+            for ev in events:
+                last = ev["seq"]
+                yield f"data: {json.dumps(ev, default=str)}\n\n"
+                if ev.get("type") == "done":
+                    return
+            if not events:
+                idle += 1
+                job = STORE.get_job(jid)
+                if job and job.get("status") in ("completed", "failed", "cancelled"):
+                    yield f"data: {json.dumps({'type': 'done', 'job': {'id': jid, 'status': job['status']}})}\n\n"
+                    return
+                if idle > 600:
+                    return
+            await asyncio.sleep(0.25)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/jobs/{jid}/cancel")
+def cancel_job(jid: str):
+    with RUNNING_LOCK:
+        entry = RUNNING.get(jid)
+    if not entry:
+        raise HTTPException(400, "Job is not running")
+    entry["cancel"].set()
+    return {"status": "cancelling"}
+
+
+@app.get("/api/jobs/{jid}/findings")
+def job_findings(jid: str, state: str | None = None, severity: str | None = None, check_id: str | None = None):
+    job = STORE.get_job(jid)
+    if not job:
+        raise HTTPException(404, "Job not found")
+    out = []
+    for c in job.get("checks", []):
+        for f in c.get("findings", []):
+            if state and f.get("state") != state:
+                continue
+            if severity and f.get("severity") != severity:
+                continue
+            if check_id and f.get("check_id") != check_id:
+                continue
+            d = dict(f)
+            d["check_name"] = c.get("name", "")
+            out.append(d)
+    return {"findings": out, "count": len(out)}
+
+
+@app.get("/api/jobs/{jid}/ir")
+def job_ir(jid: str):
+    job = STORE.get_job(jid)
+    if not job:
+        raise HTTPException(404, "Job not found")
+    return {"ir": job.get("ir_summary", {})}
+
+
+@app.get("/api/jobs/{jid}/waveforms")
+def job_waveforms(jid: str):
+    job = STORE.get_job(jid)
+    if not job:
+        raise HTTPException(404, "Job not found")
+    return {"waveforms": job.get("waveforms", {})}
+
+
+class ApplyBody(BaseModel):
+    action_ids: list[str]
+    approve: bool = False
+
+
+@app.post("/api/jobs/{jid}/repairs/apply")
+def apply_repairs(jid: str, body: ApplyBody):
+    job_d = STORE.get_job(jid)
+    if not job_d:
+        raise HTTPException(404, "Job not found")
+    if job_d.get("status") != "completed":
+        raise HTTPException(400, "Repairs can only be applied after a completed job.")
+    rec = STORE.get_project(job_d["project_id"])
+    if not rec:
+        raise HTTPException(404, "Project not found")
+    job = job_from_dict(job_d)
+    pdir = _project_dir(rec["id"])
+    active_rel = rec.get("working_dir") or rec.get("source_dir", "source")
+    active_dir = pdir / active_rel
+    if not active_dir.exists():
+        active_dir = pdir / rec.get("source_dir", "source")
+    manifest = build_manifest(active_dir) if rec.get("working_dir") else rec["manifest"]
+    tc = detect_toolchain()
+    try:
+        txn = repair_mod.apply_repairs(
+            pdir, active_dir, manifest, rec["selected_candidate"], job, body.action_ids,
+            body.approve, tc, options=job.options, previous_working_dir=rec.get("working_dir", ""),
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    job.repair_txns.append(txn)
+    if txn["status"] == "applied":
+        rec["working_dir"] = txn["work_dir"]
+        rec.setdefault("txns", []).append({"id": txn["id"], "job_id": jid, "status": "applied", "timestamp": txn["timestamp"]})
+        # update job to the revalidated state
+        job.checks = [repair_mod._check_from_dict(d) for d in txn["after_checks"]]
+        job.gate = txn["after_gate"]
+        job.gate_reason = txn.get("after_gate_reason", "")
+        job.coverage = txn.get("coverage_after", job.coverage)
+        work_root = pdir / txn["work_dir"]
+        new_manifest = build_manifest(work_root)
+        new_ctx = load_project(work_root, new_manifest, rec["selected_candidate"], project_id=rec["id"])
+        job.ir_summary = build_ir_summary(new_ctx, job.waveforms)
+        for a in job.repair_plan:
+            if a["id"] in set(body.action_ids):
+                a["status"] = "applied"
+    STORE.save_job(job.to_dict())
+    STORE.save_project(rec)
+    return {"transaction": {k: v for k, v in txn.items() if k not in ("before_checks", "after_checks")},
+            "job": _job_summary(job.to_dict())}
+
+
+class UndoBody(BaseModel):
+    txn_id: str
+
+
+@app.post("/api/jobs/{jid}/repairs/undo")
+def undo(jid: str, body: UndoBody):
+    job_d = STORE.get_job(jid)
+    if not job_d:
+        raise HTTPException(404, "Job not found")
+    job = job_from_dict(job_d)
+    try:
+        txn = repair_mod.undo_repair(job, body.txn_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    rec = STORE.get_project(job.project_id)
+    if rec:
+        rec["working_dir"] = txn.get("previous_working_dir", "")
+        rec.setdefault("txns", []).append({"id": txn["id"], "job_id": jid, "status": "undone", "timestamp": now_iso()})
+        STORE.save_project(rec)
+    STORE.save_job(job.to_dict())
+    return {"transaction": {k: v for k, v in txn.items() if k not in ("before_checks", "after_checks")},
+            "job": _job_summary(job.to_dict())}
+
+
+@app.get("/api/jobs/{jid}/report")
+def get_report(jid: str, format: str = Query("html")):
+    job = STORE.get_job(jid)
+    if not job:
+        raise HTTPException(404, "Job not found")
+    names = {"html": ("report.html", "text/html"), "json": ("report.json", "application/json"),
+             "csv": ("findings.csv", "text/csv"), "pdf": ("report.pdf", "application/pdf")}
+    if format not in names:
+        raise HTTPException(400, "format must be html, json, csv or pdf")
+    fname, media = names[format]
+    path = _job_dir(jid) / "report" / fname
+    if not path.exists():
+        raise HTTPException(404, "Report not generated yet")
+    return FileResponse(path, media_type=media, filename=f"pcb-sentinel-{jid}-{fname}")
+
+
+@app.get("/api/jobs/{jid}/bundle")
+def get_bundle(jid: str):
+    job_d = STORE.get_job(jid)
+    if not job_d:
+        raise HTTPException(404, "Job not found")
+    if job_d.get("status") != "completed":
+        raise HTTPException(400, "Bundle is available after the job completes.")
+    rec = STORE.get_project(job_d["project_id"])
+    if not rec:
+        raise HTTPException(404, "Project not found")
+    job = job_from_dict(job_d)
+    pdir = _project_dir(rec["id"])
+    source_dir = pdir / rec.get("source_dir", "source")
+    report_dir = _job_dir(jid) / "report"
+    if not (report_dir / "report.html").exists():
+        ctx = load_project(source_dir, rec["manifest"], rec["selected_candidate"], project_id=rec["id"])
+        job.report_hashes = reports_mod.write_reports(job, ctx, report_dir)
+        STORE.save_job(job.to_dict())
+    out = _job_dir(jid) / "result_bundle.zip"
+    bundle_mod.build_bundle(job, rec, pdir, source_dir, report_dir, out)
+    return FileResponse(out, media_type="application/zip", filename=f"pcb-sentinel-{jid}-result.zip")
+
+
+# Serve the built dashboard if present
+_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if _DIST.exists():
+    app.mount("/", StaticFiles(directory=str(_DIST), html=True), name="dashboard")
+else:
+    @app.get("/")
+    def root():
+        return PlainTextResponse("PCB Sentinel API is running. Build the dashboard with: cd frontend && npm install && npm run build")

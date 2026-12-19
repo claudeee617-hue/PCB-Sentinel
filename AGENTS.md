@@ -2,6 +2,8 @@
 
 This file tells any AI agent (Claude, Codex, etc.) exactly what to do in a fresh chat / fresh sandbox.
 
+> **Current task list for Freebuff / any agent: read `FREEBUFF_TASKS.md` and follow it step by step.**
+
 ## TL;DR for a new chat
 
 1. Read this file and `README.md`.
