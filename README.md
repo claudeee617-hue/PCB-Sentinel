@@ -1,5 +1,7 @@
 # PCB Sentinel
 
+![PCB Sentinel dashboard](screenshots/v13_results.png)
+
 Software-first PCB verification, simulation, diagnostics and constrained auto-repair for KiCad projects.
 Version **1.4.0**.
 

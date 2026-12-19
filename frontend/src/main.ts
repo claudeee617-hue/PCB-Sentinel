@@ -476,7 +476,7 @@ function resultsView() {
         </div>
         <ul class="small" style="margin:6px 0">${(t.actions || []).map((a: any) => `<li>${esc(a.title)} (Tier ${esc(a.tier)})</li>`).join("")}</ul>
         ${t.regression?.rejected_reason ? `<div class="small sev-ERROR">${esc(t.regression.rejected_reason)}</div>` : ""}
-        <div class="small muted">Resolved: ${t.regression?.resolved_findings?.length || 0} &middot; new findings: ${t.regression?.new_findings?.length || 0} &middot; new errors: ${t.regression?.new_errors?.length || 0} &middot; gate after: ${esc(t.after_gate || "-")}</div>
+        <div class="small muted">Resolved: ${t.regression?.resolved_findings?.length || 0} &middot; new findings: ${t.regression?.new_findings?.length || 0} &middot; new errors: ${t.regression?.new_errors?.length || 0} &middot; gate: ${esc(t.before_gate || "-")} &rarr; ${esc(t.after_gate || "-")}</div>
         ${(t.regression?.resolved_findings?.length ? `<ul class="small" style="margin:4px 0 0 16px">${(t.regression.resolved_findings || []).map((f: any) => `<li>${esc(f.title || f.check_id)} <span class="muted">(${esc(f.check_id || "")})</span></li>`).join("")}</ul>` : "")}
         <div id="diff-${esc(t.id)}" style="display:none"><pre class="diff">${(t.diff || "").split("\n").map((l: string) => `<span class="${l.startsWith("+") ? "add" : (l.startsWith("-") ? "del" : "")}">${esc(l)}</span>`).join("\n")}</pre></div>
       </div>`).join("")}` : ""}
@@ -641,7 +641,7 @@ function render() {
   const topbar = `<div class="topbar"><div class="crumb"><span class="slash">/</span><b>${esc(S.project?.name || "No project")}</b><span class="slash">/</span><span>${esc(currentLabel)}</span></div>${toolChips}${S.jobId ? `<span class="toolchip on"><i></i>job ${esc(S.jobId)}</span>` : ""}</div>`;
   const app = $("#app")!;
   app.innerHTML = `<div class="sidebar">\n      <div class="brand">${LOGO}
-      <div class="logo">PCB <span>Sentinel</span><small>verification cockpit</small></div></div>
+      <div class="logo">PCB <span>Sentinel</span><small>verification cockpit &middot; v1.4.0</small></div></div>
       <div class="tagline">Verify what can be verified in software. Never hide an untested condition.</div>
       ${nav}
       <div class="side-foot"><span class="dot"></span>Local-first &middot; files stay here<br>No fake PASS. No 100% guarantee.</div>
