@@ -370,7 +370,7 @@ function findingDetail(f: any) {
   if (r.x !== undefined && r.x !== null) loc.push(`at (${num(r.x)}, ${num(r.y)})`);
   const actions = (S.job?.repair_plan || []).filter((a: any) => (a.finding_ids || []).includes(f.id));
   return `<div class="card detail">
-    <div class="meta" style="margin-bottom:6px">${badge(f.state)} <span class="sev-${esc(f.severity)}" style="font-weight:700">${esc(f.severity)}</span> <span class="muted small">${esc(f.check_name || f.check_id)} &middot; ${esc(f.id)}</span></div>
+    <div class="meta" style="margin-bottom:6px">${badge(f.state)}${f.severity && f.severity !== f.state ? ` <span class="sev-${esc(f.severity)}" style="font-weight:700">${esc(f.severity)}</span>` : ""} <span class="muted small">${esc(f.check_name || f.check_id)} &middot; ${esc(f.id)}</span></div>
     <h2 style="margin-bottom:6px">${esc(f.title)}</h2>
     <div class="kv">
       ${f.explanation ? `<div class="k">Explanation</div><div>${esc(f.explanation)}</div>` : ""}
@@ -445,7 +445,7 @@ function resultsView() {
       </div>
       <div style="max-height:520px;overflow-y:auto" id="findinglist">
         ${list.length ? list.map((f: any) => `<div class="finding ${f.id === S.selectedFindingId ? "sel" : ""}" data-fid="${esc(f.id)}">
-          <div class="meta">${badge(f.state)} <span class="sev-${esc(f.severity)}" style="font-weight:700">${esc(f.severity)}</span> <span>${esc(f.check_name || f.check_id)}</span></div>
+          <div class="meta">${badge(f.state)}${f.severity && f.severity !== f.state ? ` <span class="sev-${esc(f.severity)}" style="font-weight:700">${esc(f.severity)}</span>` : ""} <span>${esc(f.check_name || f.check_id)}</span></div>
           <div class="t">${esc(f.title)}</div>
           ${f.explanation ? `<div class="expl">${esc(f.explanation)}</div>` : ""}
         </div>`).join("") : `<p class="muted">No findings match the filter.</p>`}
@@ -477,13 +477,14 @@ function resultsView() {
         <ul class="small" style="margin:6px 0">${(t.actions || []).map((a: any) => `<li>${esc(a.title)} (Tier ${esc(a.tier)})</li>`).join("")}</ul>
         ${t.regression?.rejected_reason ? `<div class="small sev-ERROR">${esc(t.regression.rejected_reason)}</div>` : ""}
         <div class="small muted">Resolved: ${t.regression?.resolved_findings?.length || 0} &middot; new findings: ${t.regression?.new_findings?.length || 0} &middot; new errors: ${t.regression?.new_errors?.length || 0} &middot; gate after: ${esc(t.after_gate || "-")}</div>
+        ${(t.regression?.resolved_findings?.length ? `<ul class="small" style="margin:4px 0 0 16px">${(t.regression.resolved_findings || []).map((f: any) => `<li>${esc(f.title || f.check_id)} <span class="muted">(${esc(f.check_id || "")})</span></li>`).join("")}</ul>` : "")}
         <div id="diff-${esc(t.id)}" style="display:none"><pre class="diff">${(t.diff || "").split("\n").map((l: string) => `<span class="${l.startsWith("+") ? "add" : (l.startsWith("-") ? "del" : "")}">${esc(l)}</span>`).join("\n")}</pre></div>
       </div>`).join("")}` : ""}
   </div>
   <div class="card">
     <h2>All checks</h2>
     <table><tr><th>Check</th><th>State</th><th>Findings</th><th>Message</th><th>Evidence</th><th>Duration</th></tr>
-    ${(job.checks || []).map((c: any) => `<tr data-jumpcheck="${esc(c.check_id)}" style="cursor:pointer"><td><b>${esc(c.name)}</b><div class="muted mono">${esc(c.check_id)}</div></td><td>${badge(c.state)}</td><td>${(c.findings || []).length}</td><td class="small">${esc(c.message)}</td><td class="small muted">${esc(c.evidence_type)}</td><td class="small">${num(c.duration_ms, 0)} ms</td></tr>`).join("")}
+    ${(job.checks || []).map((c: any) => `<tr data-jumpcheck="${esc(c.check_id)}" style="cursor:pointer"><td><b>${esc(c.name)}</b><div class="muted mono">${esc(c.check_id)}</div></td><td>${badge(c.state)}</td><td>${(c.findings || []).length}</td><td class="small">${esc(c.message)}</td><td class="small muted">${esc(c.evidence_type)}</td><td class="small">${c.duration_ms ? num(c.duration_ms, 0) + " ms" : "—"}</td></tr>`).join("")}
     </table>
   </div>`;
 }
@@ -723,7 +724,7 @@ function bind() {
   const apply = $("#applyrepairs");
   if (apply) apply.addEventListener("click", applyRepairs);
   $$("[data-undo-txn]").forEach((b) => b.addEventListener("click", async () => {
-    if (!confirm("Undo this repair and restore the previous findings state?")) return;
+    if (!(await confirmModal("Undo this repair and restore the previous findings state?"))) return;
     try { await apiPost(`/api/jobs/${S.jobId}/repairs/undo`, { txn_id: (b as HTMLElement).dataset.undoTxn }); toast("Repair undone"); await loadJob(S.jobId, true); } catch (e: any) { toast(e.message, true); }
   }));
   $$("[data-toggle-txn]").forEach((b) => b.addEventListener("click", () => {
@@ -801,16 +802,38 @@ async function startJob() {
 async function applyRepairs() {
   const ids = $$(".repair-cb:checked").map((el) => (el as HTMLInputElement).value);
   if (!ids.length) { toast("Select at least one repair action.", true); return; }
+  const ok = await confirmModal(`Apply ${ids.length} repair(s) to a NEW working copy? The original upload is not modified. Affected checks will re-run and the repair is rejected if it adds new errors.`);
+  if (!ok) return;
   const applyBtn = $("#applyrepairs") as HTMLButtonElement | null;
   if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = "Applying and revalidating..."; }
-  if (!confirm(`Apply ${ids.length} repair(s) to a NEW working copy? The original upload is not modified. Affected checks will re-run and the repair is rejected if it adds new errors.`)) return;
   try {
     const r = await apiPost(`/api/jobs/${S.jobId}/repairs/apply`, { action_ids: ids, approve: true });
     const t = r.transaction;
     if (t.status === "applied") toast("Repair applied and revalidated");
     else toast("Repair rejected: " + (t.regression?.rejected_reason || "new errors introduced"), true);
     await loadJob(S.jobId, true);
-  } catch (e: any) { toast(e.message, true); if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = "Approve and apply selected repairs"; } }
+  } catch (e: any) { toast(e.message, true); }
+  finally { if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = "Approve and apply selected repairs"; } }
+}
+
+function confirmModal(message: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;z-index:200;";
+    const box = document.createElement("div");
+    box.style.cssText = "background:#0f172a;border:1px solid #334155;border-radius:12px;padding:20px;max-width:420px;width:90%;color:#e2e8f0;box-shadow:0 20px 60px rgba(0,0,0,.5);";
+    box.innerHTML = `<p style="margin:0 0 16px;line-height:1.5">${message.replace(/</g, "&lt;")}</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button id="cm-cancel" class="ghost">Cancel</button>
+        <button id="cm-ok" class="primary">Confirm</button>
+      </div>`;
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    const cleanup = (v: boolean) => { overlay.remove(); resolve(v); };
+    box.querySelector("#cm-cancel")!.addEventListener("click", () => cleanup(false));
+    box.querySelector("#cm-ok")!.addEventListener("click", () => cleanup(true));
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) cleanup(false); });
+  });
 }
 
 function mountBoardActive() {

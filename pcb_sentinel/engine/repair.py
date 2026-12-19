@@ -33,8 +33,25 @@ def plan_repairs(ctx, findings: list[Finding], toolchain: dict) -> list[dict]:
                 new_w = float(parts[2])
             except (IndexError, ValueError):
                 continue
+            if not pcb_rel or not f.source_line:
+                continue
+            # merge conflicting edits on the same track: keep the largest requested width
+            merged = None
+            for a in plan:
+                if a["kind"] == "fix_track_width" and (a["params"].get("track_index") == idx):
+                    merged = a
+                    break
+            if merged is not None:
+                old_w = float(merged["params"]["new_width"])
+                final_w = max(old_w, new_w)
+                merged["params"]["new_width"] = round(final_w, 4)
+                merged["params"]["line"] = f.source_line or merged["params"].get("line")
+                merged["finding_ids"] = list(set(merged.get("finding_ids", []) + [f.id]))
+                merged["title"] = f"Set track width to {final_w:.3f} mm (net {f.refs.get('net') or 'n/a'})"
+                seen_auto.add(("fix_track_width", idx, round(final_w, 4)))
+                continue
             key = ("fix_track_width", idx, round(new_w, 4))
-            if key in seen_auto or not pcb_rel or not f.source_line:
+            if key in seen_auto:
                 continue
             seen_auto.add(key)
             plan.append({
@@ -110,6 +127,21 @@ def plan_repairs(ctx, findings: list[Finding], toolchain: dict) -> list[dict]:
                 try:
                     via_idx = int(parts[1]); size = float(parts[2])
                 except ValueError:
+                    continue
+                # merge conflicting edits on the same via: keep the largest requested size
+                merged = None
+                for a in plan:
+                    if a["kind"] == "fix_via_size" and (a["params"].get("via_index") == via_idx):
+                        merged = a
+                        break
+                if merged is not None:
+                    old_size = float(merged["params"]["new_size"])
+                    new_size = max(old_size, size)
+                    merged["params"]["new_size"] = round(new_size, 4)
+                    merged["params"]["line"] = f.source_line or merged["params"].get("line")
+                    merged["finding_ids"] = list(set(merged.get("finding_ids", []) + [f.id]))
+                    merged["title"] = f"Set via {via_idx} diameter to {new_size:.3f} mm (net {f.refs.get('net') or 'n/a'})"
+                    seen_auto.add(("fix_via_size", via_idx, round(new_size, 4)))
                     continue
                 key = ("fix_via_size", via_idx, round(size, 4))
                 if key in seen_auto:
@@ -443,8 +475,25 @@ def apply_repairs(project_dir: Path, source_dir: Path, manifest: list[dict], can
         raise ValueError("No matching repair actions in the plan")
     blocked = [a for a in actions if not a.get("auto_applicable")]
     if blocked:
-        raise ValueError("These actions need manual work and cannot be auto-applied: " +
+        raise ValueError("These actions need manual work and cannot be auto-applicable: " +
                          "; ".join(f"{a['title']} (Tier {a['tier']})" for a in blocked))
+    # Apply edits bottom-up (highest source line first) so deletions do not shift
+    # the line numbers of edits that come after them in the same file. Edits that
+    # share a file are grouped and ordered by descending source line; files are
+    # handled independently.
+    def _action_line(a: dict) -> int:
+        p = a.get("params") or {}
+        ln = p.get("line")
+        if ln is None and isinstance(p.get("lines"), dict) and p["lines"]:
+            try:
+                ln = next(iter(p["lines"].values()))
+            except Exception:
+                ln = 0
+        try:
+            return int(ln)
+        except (TypeError, ValueError):
+            return 0
+    actions.sort(key=lambda a: (a.get("file", "") or "", -_action_line(a)))
 
     txn_id = new_id("T-")
     work_root = project_dir / "work" / txn_id

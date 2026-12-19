@@ -48,7 +48,7 @@ export function drawWaveform(canvas: HTMLCanvasElement, wf: any) {
     const t = tmin + (i / 5) * (tmax - tmin);
     ctx.fillText(t.toPrecision(3), x - 16, H - 12);
   }
-  ctx.fillText("time (s)", W / 2 - 24, H - 1);
+  ctx.fillText("time (s)", W / 2 - 24, H - 6);
   const colors = ["#58a6ff", "#3fb950", "#f2cc60", "#bc8cff", "#ff7b72"];
   names.forEach((n, idx) => {
     const col = colors[idx % colors.length];
