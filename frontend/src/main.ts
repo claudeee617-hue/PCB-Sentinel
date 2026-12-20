@@ -635,9 +635,9 @@ function bomAssistantView() {
       <span class="badge b-${missingMpn ? "WARNING" : "PASS"}">${missingMpn} missing MPN</span>
       <span class="badge b-${missingDs ? "WARNING" : "PASS"}">${missingDs} missing datasheet link</span>
     </div>
-    <table><tr><th>Refs</th><th>Value</th><th>Footprint</th><th>MPN</th><th>Qty</th><th>PCB match</th><th>Datasheet</th></tr>
+    <div style="overflow-x:auto"><table><tr><th>Refs</th><th>Value</th><th>Footprint</th><th>MPN</th><th>Qty</th><th>PCB match</th><th>Datasheet</th></tr>
     ${shown.map((p: any) => `<tr><td>${esc(p.refs.join(", "))}</td><td>${esc(p.value)}</td><td class="small">${esc(p.footprint)}</td><td class="small">${esc(p.mpn) || "<span class='muted'>missing</span>"}</td><td>${p.qty}</td><td>${p.refsOnPcb}/${p.refsTotal} ${p.refsOnPcb === p.refsTotal ? badge("PASS") : badge("FAIL")}</td><td class="small">${p.datasheet ? ((p.datasheet.startsWith("http://") || p.datasheet.startsWith("https://")) ? `<a href="${esc(p.datasheet)}" target="_blank" rel="noopener noreferrer">datasheet</a>` : esc(p.datasheet)) + ` <span class="muted">(${esc(p.datasheetSource)})</span>` : "<span class='muted'>not set</span>"}</td></tr>`).join("") || `<tr><td colspan="7" class="muted">No BOM lines match the search.</td></tr>`}
-    </table>
+    </table></div>
   </div>`;
 }
 
