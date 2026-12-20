@@ -123,8 +123,8 @@ test.describe("P2 dashboard", () => {
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(over).toBeLessThanOrEqual(1);
     await page.getByRole("button", { name: /Open Ask Sentinel/i }).click();
-    await expect(page.locator(".p2-drawer.open")).toBeVisible();
-    const box = await page.locator(".p2-drawer.open").boundingBox();
-    expect(box!.width).toBeLessThanOrEqual(390);
+    // the drawer re-renders once the assistant status arrives, so measure with a retrying poll instead of a held locator
+    await expect.poll(() => page.evaluate(() => document.querySelector(".p2-drawer.open")?.getBoundingClientRect().width ?? -1)).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => document.querySelector(".p2-drawer.open")?.getBoundingClientRect().width ?? 9999)).toBeLessThanOrEqual(390);
   });
 });
