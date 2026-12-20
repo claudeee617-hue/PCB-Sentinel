@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -153,6 +154,7 @@ def cmd_serve(args) -> int:
         print("WARNING: binding to all interfaces (" + args.host + "). "
               "Use 127.0.0.1 for local-only access; ensure a trusted network and auth before exposing.",
               file=sys.stderr)
+    os.environ["PCB_SENTINEL_BIND_HOST"] = args.host  # lets the app refuse spend-capable features on shared hosts
     uvicorn.run("pcb_sentinel.api.main:app", host=args.host, port=args.port, log_level="info")
     return 0
 

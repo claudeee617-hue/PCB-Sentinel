@@ -134,6 +134,8 @@ jobs:
       - name: Install Playwright
         working-directory: frontend
         run: npx playwright install --with-deps chromium
+      - name: Generate demo board
+        run: python samples/make_sample.py
       - name: Start API
         run: |
           nohup pcb-sentinel serve --host 127.0.0.1 --port 8000 > /tmp/api.log 2>&1 &

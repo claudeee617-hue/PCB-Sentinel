@@ -231,3 +231,36 @@ def test_api_p2_routes(sample_zip, monkeypatch, no_external_tools):
     assert c.delete(f"/api/jobs/{ids[1]}").status_code == 200 and c.get(f"/api/jobs/{ids[1]}").status_code == 404
     assert c.delete(f"/api/projects/{pid}").json()["deleted_runs"] == 1
     assert c.delete("/api/projects/bad.id").status_code == 400 and c.delete("/api/projects/P-none").status_code == 404
+
+
+# ---- cost protection (owner's API key must not be spendable by strangers)
+def test_cloud_refused_on_non_loopback_host_and_hourly_cap(monkeypatch, jb):
+    jb = _fill(jb)
+    monkeypatch.setenv("PCB_SENTINEL_ASSISTANT", "cloud")
+    monkeypatch.setenv("PCB_SENTINEL_ASSISTANT_API_KEY", "k")
+    monkeypatch.setenv("PCB_SENTINEL_ASSISTANT_MODEL", "m")
+    calls = []
+
+    def fake(url, headers, payload):
+        calls.append(1)
+        return {"content": [{"type": "text", "text": "ok"}]}
+    monkeypatch.setenv("PCB_SENTINEL_BIND_HOST", "0.0.0.0")
+    assert "disabled" in assistant.status()["cloud_blocked_reason"]
+    with pytest.raises(PermissionError):
+        assistant.ask(jb, "q", consent_cloud=True, transport=fake)
+    assert calls == []                                   # provider never contacted -> no spend
+    monkeypatch.setenv("PCB_SENTINEL_BIND_HOST", "127.0.0.1")
+    monkeypatch.setenv("PCB_SENTINEL_ASSISTANT_MAX_CALLS_PER_HOUR", "2")
+    assistant._CALLS.clear()
+    assistant.ask(jb, "q", consent_cloud=True, transport=fake)
+    assistant.ask(jb, "q", consent_cloud=True, transport=fake)
+    with pytest.raises(PermissionError):
+        assistant.ask(jb, "q", consent_cloud=True, transport=fake)
+    assert len(calls) == 2
+    assistant._CALLS.clear()
+
+
+def test_local_mode_is_free_on_any_host(monkeypatch, jb):
+    monkeypatch.setenv("PCB_SENTINEL_ASSISTANT", "local")
+    monkeypatch.setenv("PCB_SENTINEL_BIND_HOST", "0.0.0.0")
+    assert assistant.ask(_fill(jb), "summary")["source"] == "local"

@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
+import time
 import urllib.request
 
 DISCLAIMER = ("Explanation only. The deterministic engine decides status and release gate; this assistant cannot "
@@ -25,6 +27,31 @@ STARTERS = ["Why is this HOLD?", "What are the first three fixes?", "Explain fin
 CLOUD_URL = "https://api.anthropic.com/v1/messages"
 
 
+# ---- spend guard: the cloud mode uses the key in THIS server's environment, so it must never be reachable by strangers
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+_CALLS: list[float] = []
+_CALLS_LOCK = threading.Lock()
+
+
+def cloud_blocked_reason() -> str:
+    """Why cloud calls are refused right now ('' = allowed). Checked before every provider call."""
+    host = os.environ.get("PCB_SENTINEL_BIND_HOST", "127.0.0.1")
+    if host not in LOOPBACK and os.environ.get("PCB_SENTINEL_ASSISTANT_ALLOW_REMOTE_CLOUD") != "1":
+        return (f"Cloud assistant is disabled because the server listens on {host}, not on this machine only. "
+                "Anyone who can reach it could spend the owner's API key. Use local mode, or bind to 127.0.0.1.")
+    return ""
+
+
+def _take_cloud_slot() -> None:
+    limit = max(1, int(os.environ.get("PCB_SENTINEL_ASSISTANT_MAX_CALLS_PER_HOUR", "20")))
+    now = time.time()
+    with _CALLS_LOCK:
+        _CALLS[:] = [t for t in _CALLS if now - t < 3600]
+        if len(_CALLS) >= limit:
+            raise PermissionError(f"Cloud assistant hourly cap reached ({limit} calls/hour). Raise PCB_SENTINEL_ASSISTANT_MAX_CALLS_PER_HOUR if intended.")
+        _CALLS.append(now)
+
+
 def mode() -> str:
     m = os.environ.get("PCB_SENTINEL_ASSISTANT", "off").strip().lower()
     return m if m in ("local", "cloud") else "off"
@@ -33,7 +60,7 @@ def mode() -> str:
 def status() -> dict:
     m = mode()
     cloud_ready = bool(os.environ.get("PCB_SENTINEL_ASSISTANT_API_KEY") and os.environ.get("PCB_SENTINEL_ASSISTANT_MODEL"))
-    return {"enabled": m != "off", "mode": m, "cloud_configured": cloud_ready, "starter_prompts": STARTERS,
+    return {"enabled": m != "off", "mode": m, "cloud_configured": cloud_ready, "cloud_blocked_reason": cloud_blocked_reason() if m == "cloud" else "", "starter_prompts": STARTERS,
             "privacy": ("off: nothing is sent anywhere. local: answers are generated on this machine from the run's findings. "
                         "cloud: the run's finding text (not project files) is sent to the provider using YOUR key, "
                         "only when you tick consent on that request; provider costs apply."),
@@ -139,10 +166,14 @@ def _default_transport(url: str, headers: dict, payload: dict) -> dict:
 
 
 def answer_cloud(job: dict, question: str, transport=None) -> dict:
+    blocked = cloud_blocked_reason()
+    if blocked:
+        raise PermissionError(blocked)
     key = os.environ.get("PCB_SENTINEL_ASSISTANT_API_KEY", "")
     model = os.environ.get("PCB_SENTINEL_ASSISTANT_MODEL", "")
     if not key or not model:
         raise ValueError("cloud assistant needs PCB_SENTINEL_ASSISTANT_API_KEY and PCB_SENTINEL_ASSISTANT_MODEL")
+    _take_cloud_slot()  # count only calls that will really reach the provider
     ctx = build_context(job)
     system = ("You explain PCB verification results to an engineer. Use ONLY the JSON context. Cite finding ids like F-xxxx. "
               "State uncertainty and what evidence is missing. Never claim fabrication readiness, never alter or contradict the "
