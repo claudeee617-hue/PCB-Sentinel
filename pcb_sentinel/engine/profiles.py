@@ -23,7 +23,7 @@ PROFILES = {
                    "copper_edge", "annular_ring", "hole_spacing", "courtyard_overlap", "via_checks",
                    "zone_checks", "silk_width", "silk_over_pad", "mask_sliver", "mask_bridge", "gerber_completeness", "gerber_vs_pcb", "drill_vs_pcb",
                    "sch_pcb_parity", "bom_checks", "bom_vs_pcb", "sch_bom_parity", "sch_placement_parity", "bom_placement_parity", "bom_sch_value_footprint", "placement_vs_pcb", "models3d",
-                   "power_integrity", "simulation"],
+                   "power_integrity", "thermal", "sipi", "simulation"],
     },
     "High-Speed": {
         "description": "Deep plus differential pairs, length/skew, impedance estimates, return paths and transmission-line analysis where data exists.",
@@ -32,7 +32,7 @@ PROFILES = {
                    "copper_edge", "annular_ring", "hole_spacing", "courtyard_overlap", "via_checks",
                    "zone_checks", "silk_width", "silk_over_pad", "mask_sliver", "mask_bridge", "gerber_completeness", "gerber_vs_pcb", "drill_vs_pcb",
                    "sch_pcb_parity", "bom_checks", "bom_vs_pcb", "sch_bom_parity", "sch_placement_parity", "bom_placement_parity", "bom_sch_value_footprint", "placement_vs_pcb", "models3d",
-                   "power_integrity", "simulation", "highspeed"],
+                   "power_integrity", "thermal", "simulation", "highspeed", "sipi", "rf"],
     },
     "Manufacturing": {
         "description": "Fabrication profile checks, Gerber/drill inspection, assembly outputs and DFM.",
