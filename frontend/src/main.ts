@@ -866,7 +866,6 @@ function bind() {
   if (fit) fit.addEventListener("click", () => { S.board.zoom = 1; S.board.panX = 0; S.board.panY = 0; render(); });
   const simsel = $("#simselect") as HTMLSelectElement | null;
   if (simsel) simsel.addEventListener("change", () => { S.simCircuit = simsel.value; render(); });
-}
 
   $$("[data-net]").forEach((b) => b.addEventListener("click", () => { S.nets.selected = (b as HTMLElement).dataset.net || ""; render(); }));
   $$("[data-net-board]").forEach((b) => b.addEventListener("click", () => {
@@ -876,6 +875,7 @@ function bind() {
   }));
   const clearnet = $("#clearnet");
   if (clearnet) clearnet.addEventListener("click", () => { S.board.selectedNet = ""; render(); });
+}
 
 async function doImport(file: File) {
   if (!file.name.toLowerCase().endsWith(".zip")) { toast("Upload one complete project ZIP file.", true); return; }
