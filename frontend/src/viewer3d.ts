@@ -35,7 +35,8 @@ export function drawBoard3D(canvas: HTMLCanvasElement, ir: any, st: View3DState)
 
   const cyw = Math.cos(st.yaw), syw = Math.sin(st.yaw);
   const cp = Math.cos(st.pitch), sp = Math.sin(st.pitch);
-  const scale = Math.min((W - 80) / ((bb[2] - bb[0]) * 1.35), (H - 80) / ((bb[3] - bb[1]) * 1.35)) * st.zoom;
+  const spanX = Math.max(Math.abs(bb[2] - bb[0]), 1), spanY = Math.max(Math.abs(bb[3] - bb[1]), 1);
+  const scale = Math.min((W - 80) / (spanX * 1.35), (H - 80) / (spanY * 1.35)) * st.zoom;
   const project = (x: number, y: number, z: number): [number, number, number] => {
     const dx = x - cx, dy = y - cy;
     const rx = dx * cyw - dy * syw;
