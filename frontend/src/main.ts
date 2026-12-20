@@ -830,7 +830,6 @@ function bind() {
   if (fit) fit.addEventListener("click", () => { S.board.zoom = 1; S.board.panX = 0; S.board.panY = 0; render(); });
   const simsel = $("#simselect") as HTMLSelectElement | null;
   if (simsel) simsel.addEventListener("change", () => { S.simCircuit = simsel.value; render(); });
-}
 
   $$("[data-tb]").forEach((b) => b.addEventListener("click", () => { S.testbenchSelected = (b as HTMLElement).dataset.tb || ""; render(); }));
   const copyTb = $("#copytb");
@@ -840,6 +839,7 @@ function bind() {
     try { await navigator.clipboard.writeText(tb.netlist); toast("Testbench netlist copied"); }
     catch { toast("Clipboard unavailable; select and copy the netlist manually.", true); }
   });
+}
 
 async function doImport(file: File) {
   if (!file.name.toLowerCase().endsWith(".zip")) { toast("Upload one complete project ZIP file.", true); return; }
