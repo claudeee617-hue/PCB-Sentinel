@@ -740,3 +740,243 @@ class Models3DCheck(Check):
                    "collisions": collisions, "measured_models": len(world)}
         return self.result(state, findings, f"{resolved}/{referenced} referenced 3D models resolved, {collisions} collision(s)",
                            metrics, units=max(1, len(b.footprints)), artifacts=["pcb", "model"])
+
+
+@register
+class SchBomParityCheck(Check):
+    id = "sch_bom_parity"
+    name = "Schematic vs BOM reference parity"
+    category = "cross"
+
+    def plan_units(self, ctx):
+        if not ctx.sch or not ctx.project.boms:
+            return 1
+        return max(1, len(ctx.sch.symbols) + len(ctx.project.boms))
+
+    def run(self, ctx):
+        sch = ctx.sch
+        p = ctx.project
+        if sch is None or not p.boms:
+            return self.result(NOT_APPLICABLE, [], "Both schematic and BOM are required")
+        sch_refs = {s.ref for s in sch.symbols
+                    if getattr(s, "on_board", True) and getattr(s, "in_bom", True)
+                    and not getattr(s, "is_power", False)}
+        bom_refs = {r for line in p.boms for r in line.refs}
+        findings: list[Finding] = []
+        for ref in sorted(sch_refs - bom_refs):
+            sym = next((s for s in sch.symbols if s.ref == ref), None)
+            findings.append(finding(
+                self.id, f"Schematic component {ref} is missing from the BOM", state=FAIL, severity=ERROR,
+                category="cross",
+                explanation=f"{ref} exists in the schematic but no BOM line lists it.",
+                why_it_matters="The part will not be ordered or assembled.",
+                refs={"ref": ref}, suggested_fix="Regenerate the BOM from the schematic.",
+                repair_tier="A", repair_action="regenerate_exports", confidence="high",
+                artifact="schematic"))
+        for ref in sorted(bom_refs - sch_refs):
+            findings.append(finding(
+                self.id, f"BOM reference {ref} is not in the schematic", state=FAIL, severity=ERROR,
+                category="cross",
+                explanation=f"BOM lists {ref} but no matching schematic symbol exists.",
+                why_it_matters="Stale BOM lines cause wrong ordering or assembly.",
+                refs={"ref": ref}, suggested_fix="Regenerate the BOM from the schematic.",
+                repair_tier="A", repair_action="regenerate_exports", confidence="high",
+                artifact="assembly"))
+        state = aggregate_state(findings, PASS)
+        metrics = {"schematic_refs": len(sch_refs), "bom_refs": len(bom_refs),
+                   "matched": len(sch_refs & bom_refs), "missing": len(sch_refs - bom_refs),
+                   "extra": len(bom_refs - sch_refs)}
+        return self.result(state, findings, f"{metrics['matched']} schematic references matched in BOM",
+                           metrics, units=max(1, len(sch_refs) + len(bom_refs)), artifacts=["schematic", "assembly"])
+
+
+@register
+class BomPlacementParityCheck(Check):
+    id = "bom_placement_parity"
+    name = "BOM vs pick-and-place reference parity"
+    category = "cross"
+
+    def plan_units(self, ctx):
+        p = ctx.project
+        if not p.boms or not p.placements:
+            return 1
+        return max(1, len(p.boms) + len(p.placements))
+
+    def run(self, ctx):
+        p = ctx.project
+        if not p.boms or not p.placements:
+            return self.result(NOT_APPLICABLE, [], "Both BOM and pick-and-place file are required")
+        bom_refs = {r for line in p.boms for r in line.refs}
+        placement_refs = {r.ref for r in p.placements}
+        findings: list[Finding] = []
+        for ref in sorted(bom_refs - placement_refs):
+            findings.append(finding(
+                self.id, f"BOM component {ref} is missing from the pick-and-place file", state=FAIL, severity=ERROR,
+                category="cross",
+                explanation=f"{ref} is in the BOM but not in the pick-and-place file.",
+                why_it_matters="The part will not be placed by the assembly machine.",
+                refs={"ref": ref}, suggested_fix="Regenerate the pick-and-place file.",
+                repair_tier="A", repair_action="regenerate_exports", confidence="high",
+                artifact="assembly"))
+        for ref in sorted(placement_refs - bom_refs):
+            findings.append(finding(
+                self.id, f"Placement reference {ref} is not in the BOM", state=FAIL, severity=ERROR,
+                category="cross",
+                explanation=f"Pick-and-place lists {ref} but no BOM line includes it.",
+                why_it_matters="Stale placement data causes assembly errors.",
+                refs={"ref": ref}, suggested_fix="Regenerate the BOM or pick-and-place file.",
+                repair_tier="A", repair_action="regenerate_exports", confidence="high",
+                artifact="assembly"))
+        state = aggregate_state(findings, PASS)
+        metrics = {"bom_refs": len(bom_refs), "placement_refs": len(placement_refs),
+                   "matched": len(bom_refs & placement_refs),
+                   "missing": len(bom_refs - placement_refs), "extra": len(placement_refs - bom_refs)}
+        return self.result(state, findings, f"{metrics['matched']} BOM references matched in pick-and-place",
+                           metrics, units=max(1, len(bom_refs) + len(placement_refs)), artifacts=["assembly"])
+
+
+@register
+class SchPlacementParityCheck(Check):
+    id = "sch_placement_parity"
+    name = "Schematic vs pick-and-place reference parity"
+    category = "cross"
+
+    def plan_units(self, ctx):
+        if not ctx.sch or not ctx.project.placements:
+            return 1
+        return max(1, len(ctx.sch.symbols) + len(ctx.project.placements))
+
+    def run(self, ctx):
+        sch = ctx.sch
+        p = ctx.project
+        if sch is None or not p.placements:
+            return self.result(NOT_APPLICABLE, [], "Both schematic and pick-and-place file are required")
+        sch_refs = {s.ref for s in sch.symbols
+                    if getattr(s, "on_board", True) and not getattr(s, "is_power", False)}
+        placement_refs = {r.ref for r in p.placements}
+        findings: list[Finding] = []
+        for ref in sorted(sch_refs - placement_refs):
+            findings.append(finding(
+                self.id, f"Schematic component {ref} is missing from the pick-and-place file", state=FAIL,
+                severity=ERROR, category="cross",
+                explanation=f"{ref} exists in the schematic but not in the pick-and-place file.",
+                why_it_matters="The part will not be placed by the assembly machine.",
+                refs={"ref": ref}, suggested_fix="Regenerate the pick-and-place file.",
+                repair_tier="A", repair_action="regenerate_exports", confidence="high",
+                artifact="schematic"))
+        for ref in sorted(placement_refs - sch_refs):
+            findings.append(finding(
+                self.id, f"Placement reference {ref} is not in the schematic", state=FAIL, severity=ERROR,
+                category="cross",
+                explanation=f"Pick-and-place lists {ref} but no matching schematic symbol exists.",
+                why_it_matters="Stale placement data causes assembly errors.",
+                refs={"ref": ref}, suggested_fix="Regenerate the pick-and-place file.",
+                repair_tier="A", repair_action="regenerate_exports", confidence="high",
+                artifact="assembly"))
+        state = aggregate_state(findings, PASS)
+        metrics = {"schematic_refs": len(sch_refs), "placement_refs": len(placement_refs),
+                   "matched": len(sch_refs & placement_refs),
+                   "missing": len(sch_refs - placement_refs), "extra": len(placement_refs - sch_refs)}
+        return self.result(state, findings, f"{metrics['matched']} schematic references matched in pick-and-place",
+                           metrics, units=max(1, len(sch_refs) + len(placement_refs)), artifacts=["schematic", "assembly"])
+
+
+@register
+class BomSchValueFootprintParityCheck(Check):
+    id = "bom_sch_value_footprint"
+    name = "BOM value and footprint vs schematic"
+    category = "cross"
+
+    def plan_units(self, ctx):
+        if not ctx.sch or not ctx.project.boms:
+            return 1
+        return max(1, len(ctx.project.boms))
+
+    def run(self, ctx):
+        sch = ctx.sch
+        p = ctx.project
+        if sch is None or not p.boms:
+            return self.result(NOT_APPLICABLE, [], "Both schematic and BOM are required")
+        sym_by_ref = {s.ref: s for s in sch.symbols if not getattr(s, "is_power", False)}
+        bom_by_ref = {}
+        for line in p.boms:
+            for r in line.refs:
+                bom_by_ref[r] = line
+        findings: list[Finding] = []
+        for ref, line in sorted(bom_by_ref.items()):
+            sym = sym_by_ref.get(ref)
+            if sym is None:
+                continue
+            if line.value and sym.value and _norm(line.value) != _norm(sym.value):
+                findings.append(finding(
+                    self.id, f"Value mismatch for {ref}: BOM '{line.value}' vs schematic '{sym.value}'",
+                    state=FAIL, severity=ERROR, category="cross",
+                    explanation=f"BOM value {line.value!r} does not match schematic value {sym.value!r}.",
+                    why_it_matters="Wrong value leads to wrong parts being ordered.",
+                    refs={"ref": ref}, observed=line.value, expected=sym.value,
+                    suggested_fix="Regenerate the BOM from the schematic.",
+                    repair_tier="A", repair_action="regenerate_exports", confidence="high",
+                    artifact="assembly"))
+            if line.footprint and sym.footprint and _norm(line.footprint) != _norm(sym.footprint):
+                findings.append(finding(
+                    self.id, f"Footprint mismatch for {ref}: BOM '{line.footprint}' vs schematic '{sym.footprint}'",
+                    state=FAIL, severity=ERROR, category="cross",
+                    explanation=f"BOM footprint {line.footprint!r} does not match schematic footprint {sym.footprint!r}.",
+                    why_it_matters="Mismatched footprint data breaks assembly and ordering.",
+                    refs={"ref": ref}, observed=line.footprint, expected=sym.footprint,
+                    suggested_fix="Regenerate the BOM from the schematic.",
+                    repair_tier="A", repair_action="regenerate_exports", confidence="high",
+                    artifact="assembly"))
+        state = aggregate_state(findings, PASS)
+        metrics = {"checked": len(set(bom_by_ref) & set(sym_by_ref)), "issues": len(findings)}
+        return self.result(state, findings, f"{metrics['checked']} BOM/schematic references compared",
+                           metrics, units=max(1, len(bom_by_ref)), artifacts=["assembly", "schematic"])
+
+
+@register
+class GerberDrillAlignmentCheck(Check):
+    id = "gerber_drill_alignment"
+    name = "Drill hits vs Gerber board outline"
+    category = "manufacturing"
+
+    def plan_units(self, ctx):
+        return max(1, len(ctx.project.drills))
+
+    def run(self, ctx):
+        p = ctx.project
+        gerbers = p.gerbers
+        outline = None
+        for g in gerbers:
+            if g.layer == "Edge.Cuts" and g.extents:
+                outline = g.extents
+                break
+        if outline is None:
+            return self.result(NOT_APPLICABLE, [], "No Gerber Edge.Cuts outline available")
+        if not p.drills:
+            return self.result(NOT_APPLICABLE, [], "No drill files in project")
+        xmin, ymin, xmax, ymax = outline
+        tol = 0.5
+        findings: list[Finding] = []
+        hits = []
+        for d in p.drills:
+            for h in d.hits:
+                hits.append((h.x, h.y, h.diameter, d.file))
+            for s in d.slots:
+                hits.append(((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2, s.diameter, d.file))
+        outside = 0
+        for x, y, dia, f in hits:
+            if x < xmin - tol or x > xmax + tol or y < ymin - tol or y > ymax + tol:
+                outside += 1
+                findings.append(finding(
+                    self.id, f"Drill hit at ({x:.2f}, {y:.2f}) lies outside the Gerber board outline",
+                    state=FAIL, severity=ERROR, category="manufacturing",
+                    explanation=f"Drill file {f} has a hit outside the Edge.Cuts extents.",
+                    why_it_matters="Holes outside the board outline indicate stale or misaligned drill files.",
+                    refs={"x": x, "y": y, "file": f}, observed=round(dia, 3), unit="mm",
+                    suggested_fix="Regenerate drill files from the current PCB.",
+                    repair_tier="A", repair_action="regenerate_exports", confidence="high",
+                    artifact="fabrication"))
+        state = aggregate_state(findings, PASS)
+        metrics = {"drill_hits": len(hits), "outside_outline": outside}
+        return self.result(state, findings, f"{len(hits) - outside}/{len(hits)} drill hits inside board outline",
+                           metrics, units=max(1, len(hits)), artifacts=["fabrication"])
