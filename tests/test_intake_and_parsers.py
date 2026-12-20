@@ -309,10 +309,11 @@ def test_ngspice_adapter_with_fake_binary(sample_zip, tmp_path, fake_ngspice):
     assert tc["ngspice"]["available"] is True
     checks, cache = execute_checks(ctx, "Deep", {"manufacturer": "generic-2layer"}, tc, MANUFACTURER_PROFILES["generic-2layer"])
     sim = next(c for c in checks if c.check_id == "simulation")
-    assert sim.metrics["simulated"] == 1 and sim.metrics["analytical"] == 1
+    assert sim.metrics["simulated"] == 2 and sim.metrics["analytical"] == 0
     wf = cache["waveforms"]["rc_lp_R2_C1"]
     assert wf["source"] == "simulated" and len(wf["time"]) == 21
     assert any(f.title.startswith("RC low-pass") and f.evidence_type == "simulated" for f in sim.findings)
+    assert any(f.title.startswith("Voltage divider") and f.evidence_type == "simulated" for f in sim.findings)
     # ngspice ran, but active models are missing -> INCONCLUSIVE, not PASS
     assert sim.state == INCONCLUSIVE
 

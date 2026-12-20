@@ -36,7 +36,7 @@ export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native E
 ```
 
 - Ubuntu 24.04 ships KiCad 7.0.11, which has **no** `pcb drc` / `sch erc` (added in KiCad 8). The adapter checks the version and reports KiCad 7 as `BLOCKED` with that reason.
-- ngspice simulates extracted RC/RL/LC circuits; divider circuits stay analytical estimates.
+- ngspice simulates all extracted passive circuits (RC low/high-pass, RL low-pass, LC low-pass, DC divider) with generated decks; simulation failures and convergence errors are reported as `BLOCKED` with an analytical fallback and error details in the UI.
 
 ## Run
 
@@ -125,7 +125,7 @@ Every transaction works on a new copy (`data/projects/<pid>/work/<txn>`), shows 
 - `frontend`: `npm run build` (tsc + vite) passes.
 - Browser check (real app, served by FastAPI through `vite preview`): boot loader shows and fades, DemoBoard import → Deep run → results (30 checks, 13 FAIL, 15 WARNING, 3 BLOCKED, 2 INCONCLUSIVE, gate HOLD), finding detail, PCB viewer with markers, simulation waveform, repair apply (toast + transaction + undo button), no page errors. Screenshots: `screenshots/v13_*.png`.
 - CLI: `verify samples/DemoBoard.zip --profile Deep --bundle` → 30 checks, gate HOLD, exit code 2.
-- **Real tools re-run (v1.3/v1.4)**: KiCad 9.0.3 `doctor` OK; `verify DemoBoard --profile Deep` gave 61 native ERC + 24 native DRC findings, ngspice 42 simulated the RC low-pass (the divider stays an analytical estimate), gate HOLD. Deep runs 30 of the 31 registered checks: `highspeed` belongs to the High-Speed profile only.
+- **Real tools re-run (v1.3/v1.4)**: KiCad 9.0.3 `doctor` OK; `verify DemoBoard --profile Deep` gave 61 native ERC + 24 native DRC findings, ngspice 42 simulated both DemoBoard passive circuits (RC low-pass and divider), gate HOLD. Deep runs 30 of the 31 registered checks: `highspeed` belongs to the High-Speed profile only.
 - Housekeeping: unused imports/variables removed, `npm audit` clean (vite 8). The dashboard was smoke-tested over HTTP (served page + assets return 200); the vite 8 build was not re-checked visually in a browser, so the `screenshots/v13_*.png` predate it.
 
 ## Known limitations

@@ -40,7 +40,10 @@ def test_real_ngspice_runs_rc_circuit(sample_zip, tmp_path, real_tools):
     assert "ngspice" in tc["ngspice"]["version"].lower()  # banner parsing, not "******"
     titles = " ".join(f.title for f in by["simulation"].findings)
     assert "RC low-pass" in titles
-    assert "1 simulated with ngspice" in by["simulation"].message
+    assert "2 simulated with ngspice" in by["simulation"].message
+    sim = by["simulation"]
+    assert sim.metrics["simulated"] == 2 and sim.metrics["analytical"] == 0
+    assert sim.metrics["ngspice_failures"] == 0 and sim.metrics["spice_timeout_s"] == 60.0
 
 
 def _kicad_major():

@@ -610,6 +610,7 @@ function simulationView() {
       <label class="small muted">Circuit <select id="simselect">${keys.map((k) => `<option value="${esc(k)}" ${S.simCircuit === k ? "selected" : ""}>${esc(wfs[k].title || k)}</option>`).join("")}</select></label>
       <span class="badge b-${wf.source === "simulated" ? "PASS" : "WARNING"}">${esc(wf.source)}</span>
     </div>
+    ${wf.simulation_error ? `<div class="card" style="border-color:#d29922;margin-top:10px"><b>ngspice ${esc(wf.simulation_error.kind || "failure")}</b><pre class="small" style="white-space:pre-wrap">${esc(wf.simulation_error.message || "")}</pre><p class="small muted">Analytical estimate shown instead; this is not a SPICE result.</p></div>` : ""}
     <canvas id="wavecanvas"></canvas>
     <div class="row" style="margin-top:12px">
       <div class="col"><h3>Metrics</h3><div class="kv">${Object.entries(wf.metrics || {}).map(([k, v]: any) => `<div class="k">${esc(k)}</div><div class="mono">${esc(typeof v === "number" ? v.toPrecision(6) : String(v))}</div>`).join("")}</div></div>
