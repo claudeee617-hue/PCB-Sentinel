@@ -84,3 +84,25 @@ export function toast(msg: string, isErr = false) {
   el.querySelector(".tx")?.addEventListener("click", () => { clearTimeout(timer); close(); });
   while (host.children.length > 4) host.firstElementChild?.remove();
 }
+
+export async function apiDelete(path: string): Promise<any> {
+  const r = await fetch(path, { method: "DELETE" });
+  const data = await r.json().catch(() => ({ detail: r.statusText }));
+  if (!r.ok) throw new Error(data.detail || r.statusText);
+  return data;
+}
+
+/** POST JSON and save the binary response (e.g. a ZIP) through a temporary link. */
+export async function apiPostDownload(path: string, body: any, filename: string): Promise<void> {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({ detail: r.statusText }))).detail || r.statusText);
+  saveBlob(await r.blob(), filename);
+}
+
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}

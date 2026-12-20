@@ -1,0 +1,64 @@
+name: PCB Sentinel verify
+description: >
+  Run PCB Sentinel on a KiCad project ZIP, upload the report bundle as an artifact and enforce a release-gate threshold.
+  Source files stay on the runner (local/self-hosted by default). Native KiCad/ngspice checks stay BLOCKED unless the runner has them.
+inputs:
+  zip:
+    description: Path to the project ZIP in the checked-out workspace
+    required: true
+  profile:
+    description: Verification profile (Quick, Standard, Deep, ...)
+    default: Standard
+  fail-on:
+    description: hold | review | not-approved | never
+    default: hold
+  baseline:
+    description: Optional report.json from a previous run to compare against
+    default: ""
+  fail-on-regression:
+    description: "true to fail when the run regressed against the baseline"
+    default: "false"
+  python-version:
+    default: "3.12"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install PCB Sentinel
+      shell: bash
+      run: python -m pip install "${{ github.action_path }}/../../.."
+    - name: Verify
+      id: verify
+      shell: bash
+      env:
+        ZIP: ${{ inputs.zip }}
+        PROFILE: ${{ inputs.profile }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        BASELINE: ${{ inputs.baseline }}
+        FOR: ${{ inputs.fail-on-regression }}
+      run: |
+        args=(verify "$ZIP" --profile "$PROFILE" --out pcb-sentinel-out --bundle --fail-on "$FAIL_ON")
+        [ -n "$BASELINE" ] && args+=(--baseline "$BASELINE")
+        [ "$FOR" = "true" ] && args+=(--fail-on-regression)
+        set +e
+        pcb-sentinel "${args[@]}"
+        echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+        set -e
+        [ -f pcb-sentinel-out/ci_summary.md ] && cat pcb-sentinel-out/ci_summary.md >> "$GITHUB_STEP_SUMMARY"
+        exit 0
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: pcb-sentinel-report
+        path: |
+          pcb-sentinel-out/report/
+          pcb-sentinel-out/result_bundle.zip
+          pcb-sentinel-out/compare.json
+          pcb-sentinel-out/ci_summary.md
+    - name: Enforce threshold
+      shell: bash
+      run: |
+        code="${{ steps.verify.outputs.exit_code }}"
+        if [ "$code" != "0" ]; then echo "PCB Sentinel exit code $code (threshold: ${{ inputs.fail-on }})"; exit "$code"; fi

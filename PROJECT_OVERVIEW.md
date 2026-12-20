@@ -91,6 +91,16 @@ Expected: 41 passed, 1 warning (with real tools); 39 passed, 2 skipped (without)
 | P0.5 Real-tool validation (KiCad 9 + ngspice) in CI | Implemented |
 | P0.6 Documentation/version reconciliation | In progress |
 
+## Status matrix (P2 advanced)
+
+| Item | Status |
+| --- | --- |
+| P2.1 Ask Sentinel (read-only, off by default; `local` offline mode, `cloud` BYO key + per-request consent) | Implemented in API (`/api/assistant/status`, `/api/jobs/{id}/assistant`); cloud path tested with a fake transport only, NOT TESTED against a real provider ; dashboard: Ask Sentinel drawer |
+| P2.2 Revision comparison (`/api/compare`, `pcb-sentinel compare`, `verify --baseline`) | Implemented (API + CLI + dashboard Compare view) |
+| P2.3 CI integration (`verify --fail-on`, `--fail-on-regression`, `ci_summary.md`, composite action `.github/actions/pcb-sentinel`, `docs/CI_INTEGRATION.md`) | Implemented; action NOT TESTED on GitHub Actions |
+| P2.4 Project/session management (rename, last opened, history export, dry-run retention cleanup, delete, support bundle without source/secrets) | Implemented (API + dashboard Project history view) |
+| P2.5 Specialist adapters registry (`/api/jobs/{id}/adapters`) | Partial (dashboard card on the Simulation view): DC drop + impedance estimates already existed; thermal and SI/PI/RF are planned, EMC not supported - reported honestly, no new solver added |
+
 ## Links
 - Repo: https://github.com/claudeee617-hue/PCB-Sentinel
 - CI run: https://github.com/claudeee617-hue/PCB-Sentinel/actions/runs/50505293156

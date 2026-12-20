@@ -44,7 +44,18 @@ class Store:
             rows = self._conn.execute("SELECT data FROM projects ORDER BY rowid DESC").fetchall()
         return [json.loads(r[0]) for r in rows]
 
+    def delete_project(self, pid: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM projects WHERE id = ?", (pid,))
+            self._conn.commit()
+
     # jobs
+    def delete_job(self, jid: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM events WHERE job_id = ?", (jid,))
+            self._conn.execute("DELETE FROM jobs WHERE id = ?", (jid,))
+            self._conn.commit()
+
     def save_job(self, job: dict) -> None:
         with self._lock:
             self._conn.execute("INSERT OR REPLACE INTO jobs (id, project_id, data) VALUES (?, ?, ?)",

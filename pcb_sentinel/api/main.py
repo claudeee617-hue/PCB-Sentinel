@@ -15,7 +15,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .. import __version__
+from ..engine import adapters as adapters_mod
+from ..engine import assistant as assistant_mod
 from ..engine import bundle as bundle_mod
+from ..engine import compare as compare_mod
+from ..engine import projects_admin as admin_mod
 from ..engine import repair as repair_mod
 from ..engine import reports as reports_mod
 from ..engine.checks import REGISTRY
@@ -79,7 +83,7 @@ def _project_summary(rec: dict) -> dict:
         "status": rec["status"], "zip_name": rec.get("zip_name", ""),
         "zip_sha256": rec.get("zip_sha256", ""), "files": len(rec.get("manifest", [])),
         "selected_candidate": cand.get("name", ""), "working_dir": rec.get("working_dir", ""),
-        "import": rec.get("import", {}),
+        "import": rec.get("import", {}), "last_opened_at": rec.get("last_opened_at", ""),
     }
 
 
@@ -223,6 +227,8 @@ def get_project(pid: str):
     if not rec:
         raise HTTPException(404, "Project not found")
     jobs = [_job_summary(j) for j in STORE.list_jobs(pid)]
+    admin_mod.touch_opened(STORE, pid)
+    rec = STORE.get_project(pid) or rec
     return {"project": rec, "jobs": jobs}
 
 
@@ -513,6 +519,135 @@ def get_bundle(jid: str):
     out = _job_dir(jid) / "result_bundle.zip"
     bundle_mod.build_bundle(job, rec, pdir, source_dir, report_dir, out)
     return FileResponse(out, media_type="application/zip", filename=f"pcb-sentinel-{jid}-result.zip")
+
+
+# ---------------------------------------------------------------- P2: compare, assistant, adapters, project management
+def _need_job(jid: str) -> dict:
+    job = STORE.get_job(jid)
+    if not job:
+        raise HTTPException(404, "Job not found")
+    return job
+
+
+@app.get("/api/compare")
+def compare_runs(a: str, b: str):
+    """Run A (baseline) vs run B (candidate): new/resolved/worsened findings, coverage and gate transition."""
+    return compare_mod.compare_runs(_need_job(a), _need_job(b))
+
+
+@app.get("/api/assistant/status")
+def assistant_status():
+    return assistant_mod.status()
+
+
+class AskBody(BaseModel):
+    question: str
+    consent_cloud: bool = False
+
+
+@app.post("/api/jobs/{jid}/assistant")
+def ask_sentinel(jid: str, body: AskBody):
+    job = _need_job(jid)
+    try:
+        return assistant_mod.ask(job, body.question, consent_cloud=body.consent_cloud)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:  # provider/network failure: report honestly, never fall back silently
+        raise HTTPException(502, f"assistant provider error: {e}")
+
+
+@app.get("/api/jobs/{jid}/adapters")
+def job_adapters(jid: str):
+    job = _need_job(jid)
+    return {"adapters": adapters_mod.adapter_registry(job.get("options", {}), job.get("toolchain", {}))}
+
+
+class RenameBody(BaseModel):
+    name: str
+
+
+@app.post("/api/projects/{pid}/rename")
+def rename_project(pid: str, body: RenameBody):
+    try:
+        return {"project": _project_summary(admin_mod.rename_project(STORE, pid, body.name))}
+    except KeyError:
+        raise HTTPException(404, "Project not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/projects/{pid}/history/export")
+def export_history(pid: str):
+    try:
+        return admin_mod.export_history(STORE, pid)
+    except KeyError:
+        raise HTTPException(404, "Project not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+def _is_running(jid: str) -> bool:
+    with RUNNING_LOCK:
+        return jid in RUNNING
+
+
+@app.delete("/api/jobs/{jid}")
+def delete_job(jid: str):
+    if _is_running(jid):
+        raise HTTPException(409, "Job is still running; cancel it first.")
+    try:
+        if not admin_mod.delete_job(STORE, DATA_DIR, jid):
+            raise HTTPException(404, "Job not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"deleted_job": jid}
+
+
+@app.delete("/api/projects/{pid}")
+def delete_project(pid: str):
+    if any(_is_running(j["id"]) for j in STORE.list_jobs(pid)):
+        raise HTTPException(409, "A run is still active for this project; cancel it first.")
+    try:
+        return admin_mod.delete_project(STORE, DATA_DIR, pid)
+    except KeyError:
+        raise HTTPException(404, "Project not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class CleanupBody(BaseModel):
+    keep_last: int = 10
+    max_age_days: float | None = None
+    project_id: str | None = None
+    dry_run: bool = True
+
+
+@app.post("/api/maintenance/cleanup")
+def maintenance_cleanup(body: CleanupBody):
+    """Retention cleanup of finished runs. Dry run by default: nothing is deleted unless dry_run=false."""
+    if body.keep_last < 0:
+        raise HTTPException(400, "keep_last must be >= 0")
+    # Only finished runs (completed/failed/cancelled) are ever candidates, so running jobs are never touched.
+    return admin_mod.cleanup(STORE, DATA_DIR, body.keep_last, body.max_age_days, body.project_id, body.dry_run)
+
+
+class SupportBody(BaseModel):
+    job_ids: list[str]
+
+
+@app.post("/api/projects/{pid}/support-bundle")
+def support_bundle(pid: str, body: SupportBody):
+    try:
+        admin_mod.safe_id(pid)
+        out = DATA_DIR / "support" / f"{pid}-support.zip"
+        admin_mod.build_support_bundle(STORE, DATA_DIR, pid, body.job_ids, out, detect_toolchain())
+    except KeyError:
+        raise HTTPException(404, "Project not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return FileResponse(out, media_type="application/zip", filename=f"pcb-sentinel-{pid}-support.zip")
 
 
 # Serve the built dashboard if present

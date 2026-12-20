@@ -2,6 +2,7 @@ import "./style.css";
 import { apiGet, apiPost, uploadZip, esc, pct, num, toast } from "./api";
 import { mountBoard, findingXY } from "./boardView";
 import { drawWaveform, drawDrillMap } from "./charts";
+import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapters, mountAssistant, P2_NAV_ICONS } from "./p2";
 
 const ICON_PATHS: Record<string, string> = {
   import: '<path d="M12 16V5"/><path d="m7 10 5-5 5 5"/><path d="M4 19h16"/>',
@@ -15,6 +16,7 @@ const ICON_PATHS: Record<string, string> = {
   reports: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
 };
 const LOGO = `<svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#818cf8"/></linearGradient></defs><path d="M13 6v-3M20 6v-3M27 6v-3M13 37v-3M20 37v-3M27 37v-3M6 13h-3M6 20h-3M6 27h-3M37 13h-3M37 20h-3M37 27h-3" stroke="url(#lg)" stroke-width="1.8" stroke-linecap="round"/><rect x="6.5" y="6.5" width="27" height="27" rx="8" stroke="url(#lg)" stroke-width="2" fill="rgba(34,211,238,.08)"/><rect class="m-chip" x="13" y="13" width="14" height="14" rx="3.5" fill="url(#lg)"/><circle cx="20" cy="20" r="2.4" fill="#06121e"/></svg>`;
+Object.assign(ICON_PATHS, P2_NAV_ICONS);
 const icon = (id: string) => `<span class="ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[id] || ""}</svg></span>`;
 
 /** Animate number count-ups and bar fills after a view renders. */
@@ -81,11 +83,13 @@ const VIEWS = [
   ["manufacturing", "Gerber & drill"],
   ["assembly", "BOM & placement"],
   ["simulation", "Simulation"],
-  ["reports", "Reports & history"],
+  ["compare", "Compare runs"],
+  ["history", "Project history"],
+  ["reports", "Reports"],
 ];
 
 function needsJob(v: string) {
-  return ["live", "results", "board", "manufacturing", "assembly", "simulation", "reports"].includes(v);
+  return ["live", "results", "board", "manufacturing", "assembly", "simulation", "reports", "compare"].includes(v) || (v === "history" && !S.project);
 }
 
 function badge(state: string) {
@@ -573,7 +577,7 @@ function simulationView() {
   const keys = Object.keys(wfs);
   if (!keys.length) {
     return `<h1>Simulation viewer</h1><p class="sub">No simulated or analytically estimated circuits in this run.</p>
-    <div class="card"><p class="muted">Run the <b>Deep</b> or <b>High-Speed</b> profile to enable passive circuit extraction. If ngspice is not installed, circuits are computed with analytical estimates and clearly labeled as estimates.</p></div>`;
+    <div class="card"><p class="muted">Run the <b>Deep</b> or <b>High-Speed</b> profile to enable passive circuit extraction. If ngspice is not installed, circuits are computed with analytical estimates and clearly labeled as estimates.</p></div><div id="adapters-slot"></div>`;
   }
   if (!S.simCircuit || !wfs[S.simCircuit]) S.simCircuit = keys[0];
   const wf = wfs[S.simCircuit];
@@ -590,7 +594,8 @@ function simulationView() {
       <div class="col"><h3>Metrics</h3><div class="kv">${Object.entries(wf.metrics || {}).map(([k, v]: any) => `<div class="k">${esc(k)}</div><div class="mono">${esc(typeof v === "number" ? v.toPrecision(6) : String(v))}</div>`).join("")}</div></div>
       <div class="col"><h3>Assumptions and limits</h3><ul class="small muted">${(wf.assumptions || []).map((a: string) => `<li>${esc(a)}</li>`).join("")}<li>Evidence type: ${esc(wf.evidence_type || wf.source)}</li></ul></div>
     </div>
-  </div>`;
+  </div>
+  <div id="adapters-slot"></div>`;
 }
 
 function reportsView() {
@@ -634,6 +639,8 @@ function render() {
     case "assembly": mainHtml = assemblyView(); break;
     case "simulation": mainHtml = simulationView(); break;
     case "reports": mainHtml = reportsView(); break;
+    case "compare": mainHtml = compareView(); break;
+    case "history": mainHtml = historyView(); break;
     default: mainHtml = importView();
   }
   const navBtn = ([id, label]: string[]) => `<button class="navbtn ${S.view === id ? "active" : ""}" data-nav="${id}" ${needsJob(id) && !S.jobId ? "disabled" : ""}>${icon(id)}<span class="lbl">${label}</span>${id === "results" && S.findings.length ? `<span class="navpill">${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length}</span>` : ""}</button>`;
@@ -656,10 +663,14 @@ function render() {
     </div>
     <div class="main" id="mainwrap">${topbar}<div class="content view-enter" id="main">${mainHtml}</div></div>`;
   bind();
+  if (S.view === "compare") bindCompare();
+  if (S.view === "history") bindHistory();
   runAnimations($("#main") || document);
   if (S.view === "simulation") drawSim();
   if (S.view === "board") mountBoardActive();
   if (S.view === "manufacturing") drawDrills();
+  if (S.view === "simulation") mountAdapters();
+  mountAssistant();
 }
 
 function renderLive() {
@@ -950,4 +961,9 @@ window.addEventListener("resize", () => {
   if (S.view === "manufacturing") drawDrills();
 });
 
+initP2({
+  S, render, gateBadge, badge,
+  openJob: (jid: string) => loadJob(jid, true),
+  openProject, refreshProjects, confirmModal,
+});
 boot();

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -10,6 +11,8 @@ from pathlib import Path
 
 from . import __version__
 from .engine import bundle as bundle_mod
+from .engine import ci_gate
+from .engine import compare as compare_mod
 from .engine.orchestrator import run_job
 from .engine.profiles import PROFILES, MANUFACTURER_PROFILES, DEFAULT_MANUFACTURER
 from .intake import ArchiveRejected, build_manifest, discover_candidates, extract_zip_safe, inspect_zip
@@ -97,6 +100,20 @@ def cmd_verify(args) -> int:
         bundle_path = out_dir / "result_bundle.zip"
         bundle_mod.build_bundle(job, rec, out_dir, source_dir, report_dir, bundle_path)
         summary["bundle"] = str(bundle_path)
+    cmp_res = None
+    if args.baseline:
+        try:
+            baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"error: cannot read --baseline report.json: {e}", file=sys.stderr)
+            return 3
+        cmp_res = compare_mod.compare_runs(baseline, job.to_dict())
+        summary["compare"] = cmp_res
+        (out_dir / "compare.json").write_text(json.dumps(cmp_res, indent=2, default=str), encoding="utf-8")
+    ci = ci_gate.evaluate(job.gate, args.fail_on, cmp_res, args.fail_on_regression)
+    summary["ci"] = ci
+    md = ci_gate.markdown_summary(job.to_dict(), ci, cmp_res)
+    (out_dir / "ci_summary.md").write_text(md, encoding="utf-8")
     if args.json:
         print(json.dumps(summary, indent=2, default=str))
     else:
@@ -108,7 +125,27 @@ def cmd_verify(args) -> int:
         print(f"Reports: {report_dir}")
         if args.bundle:
             print(f"Bundle: {summary['bundle']}")
-    return 2 if job.gate == "HOLD" else 0
+        if cmp_res:
+            sm = cmp_res["summary"]
+            print(f"Compare vs baseline: {sm['new']} new, {sm['resolved']} resolved, {sm['worsened']} worsened; "
+                  f"gate {cmp_res['gate_transition']['before']} -> {cmp_res['gate_transition']['after']}")
+        for r in ci["reasons"]:
+            print(f"CI: {r}", file=sys.stderr)
+    return ci["exit_code"]
+
+
+def cmd_compare(args) -> int:
+    try:
+        a = json.loads(Path(args.a).read_text(encoding="utf-8"))
+        b = json.loads(Path(args.b).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"error: cannot read report.json: {e}", file=sys.stderr)
+        return 3
+    res = compare_mod.compare_runs(a, b)
+    print(json.dumps(res, indent=2, default=str) if args.json else
+          f"gate {res['gate_transition']['before']} -> {res['gate_transition']['after']} ({res['gate_transition']['direction']}); "
+          + ", ".join(f"{k}={v}" for k, v in res["summary"].items()))
+    return 2 if (args.fail_on_regression and res["regression"]) else 0
 
 
 def cmd_serve(args) -> int:
@@ -117,6 +154,7 @@ def cmd_serve(args) -> int:
         print("WARNING: binding to all interfaces (" + args.host + "). "
               "Use 127.0.0.1 for local-only access; ensure a trusted network and auth before exposing.",
               file=sys.stderr)
+    os.environ["PCB_SENTINEL_BIND_HOST"] = args.host  # lets the app refuse spend-capable features on shared hosts
     uvicorn.run("pcb_sentinel.api.main:app", host=args.host, port=args.port, log_level="info")
     return 0
 
@@ -139,7 +177,18 @@ def main(argv=None) -> int:
     p.add_argument("--bundle", action="store_true", help="Also write result_bundle.zip")
     p.add_argument("--json", action="store_true", help="Print summary as JSON")
     p.add_argument("--verbose", action="store_true")
+    p.add_argument("--fail-on", default="hold", choices=list(ci_gate.FAIL_LEVELS),
+                   help="CI threshold: exit 2 when the gate is at least this severe (hold | review | not-approved | never). Default hold.")
+    p.add_argument("--baseline", default="", help="report.json of an earlier run to compare against (writes compare.json)")
+    p.add_argument("--fail-on-regression", action="store_true", help="Exit 2 if the run regressed vs --baseline")
     p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("compare", help="Compare two report.json files (A = baseline, B = candidate)")
+    p.add_argument("a")
+    p.add_argument("b")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--fail-on-regression", action="store_true")
+    p.set_defaults(func=cmd_compare)
 
     p = sub.add_parser("serve", help="Run the local API and dashboard server")
     p.add_argument("--host", default="127.0.0.1")

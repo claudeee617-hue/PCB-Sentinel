@@ -149,3 +149,29 @@ Every transaction works on a new copy (`data/projects/<pid>/work/<txn>`), shows 
 | CLI verify/doctor/serve | Implemented, tested manually |
 | AGENTS.md / CLAUDE.md / setup_sandbox_tools.sh | Added in 1.3 |
 | Hosted multi-tenant mode, auth, malware scanning, physical tester integrations | Not implemented / out of scope |
+
+## P2 features (v1.4+)
+
+| Feature | Where |
+| --- | --- |
+| Compare two runs (new / resolved / worsened, coverage, gate transition) | Dashboard **Compare runs**, `GET /api/compare`, `pcb-sentinel compare A.json B.json` |
+| Project history, rename, retention cleanup (dry-run first), delete, support bundle, history export | Dashboard **Project history**, `/api/projects/{id}/...`, `/api/maintenance/cleanup` |
+| **Ask Sentinel** read-only explainer drawer. Off by default; `PCB_SENTINEL_ASSISTANT=local` (offline) or `cloud` (your key, per-question consent). Cannot change status, gate or repairs | Dashboard floating button, `/api/assistant/status`, `/api/jobs/{id}/assistant` |
+| CI gate: `verify --fail-on hold|review|not-approved|never`, `--baseline report.json --fail-on-regression`, `ci_summary.md`, composite GitHub Action | `docs/CI_INTEGRATION.md`, `.github/actions/pcb-sentinel` |
+| Specialist analyses registry (DC drop, impedance, SPICE ready/blocked; thermal, SI/PI/RF planned; EMC not supported) | Simulation view card, `/api/jobs/{id}/adapters` |
+
+![Compare runs](docs/media/13-compare-runs.png)
+![Project history](docs/media/14-project-history.png)
+![Ask Sentinel](docs/media/15-ask-sentinel.png)
+
+## Running costs (for the project owner)
+
+PCB Sentinel is local-first: every user runs it on their own machine with their own CPU, disk and network, so other people using it costs the author nothing.
+
+| Thing | Who pays |
+| --- | --- |
+| Using the app, CLI, reports, compare, history | The user (their own computer). Nothing is sent to the author. |
+| Ask Sentinel `local` mode | Free, offline. |
+| Ask Sentinel `cloud` mode | Only the person who sets their own `PCB_SENTINEL_ASSISTANT_API_KEY`. No key is bundled. It is refused when the server listens on a non-loopback address (so a shared/public host can never spend the owner's key) and is capped at 20 calls/hour (`PCB_SENTINEL_ASSISTANT_MAX_CALLS_PER_HOUR`). |
+| GitHub repo, releases, Actions on a public repo | Free for public repositories. |
+| A public hosted demo | **Costs the host.** Don't expose the Docker image publicly without auth and limits; keep `PCB_SENTINEL_ASSISTANT` unset there. |
