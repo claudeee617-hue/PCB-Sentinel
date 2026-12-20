@@ -43,7 +43,7 @@ export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native E
 ```bash
 .venv/bin/pcb-sentinel doctor
 .venv/bin/pcb-sentinel verify samples/DemoBoard.zip --profile Deep --out out/demo --bundle
-.venv/bin/pcb-sentinel serve --host 0.0.0.0 --port 8000     # API + built dashboard
+.venv/bin/pcb-sentinel serve --port 8000                    # API + built dashboard, 127.0.0.1 only
 cd frontend && npm run dev                                  # dev server on :3000, /api proxy to :8000
 ```
 
@@ -53,6 +53,15 @@ Profiles: Quick, Standard, Deep, High-Speed, Manufacturing, Custom. Manufacturer
 Run options: `net_currents`, `copper_thickness_mm`, `stackup`, `target_impedance_ohm`, `high_speed_nets`, `diff_pairs`, `diff_pair_skew_tolerance_mm`, `supply_voltage_v`, `step_voltage_v`, `decoupling_radius_mm`, `mask_margin_mm`, `silk_pad_margin_mm`, `checks`.
 
 ## Docker
+
+### Network safety
+
+The API has no user accounts, and anything that reaches it can upload archives and start CPU-heavy jobs, so it is local-only by default.
+
+- `serve` listens on `127.0.0.1`. A non-loopback `--host` is **refused** unless `PCB_SENTINEL_API_TOKEN` (16+ characters) is set; every `/api` call except `/api/health` then needs `Authorization: Bearer <token>` (the dashboard asks for it once per browser session).
+- Without a token, the `Host` header must be `localhost`, `127.0.0.1` or `::1` (blocks DNS rebinding; add names with `PCB_SENTINEL_ALLOWED_HOSTS`) and POST requests from another origin are refused (blocks cross-site requests).
+- Caps: `PCB_SENTINEL_MAX_IMPORTS_PER_HOUR` (60), `PCB_SENTINEL_MAX_JOBS_PER_HOUR` (120), `PCB_SENTINEL_MAX_DATA_MB` (10240), job options up to 64 KB.
+- The Docker image sets `PCB_SENTINEL_ALLOW_INSECURE_BIND=1` because it must listen on `0.0.0.0` inside the container; publish it as `-p 127.0.0.1:8000:8000`, or add `-e PCB_SENTINEL_API_TOKEN=...` before exposing it further.
 
 The `Dockerfile` builds the dashboard in a Node stage, then installs `ngspice` + the Python package and runs `pcb-sentinel serve` on port 8000 as a non-root user. Project data lives in the `/data` volume. Native KiCad ERC/DRC stays `BLOCKED` in the image (no `kicad-cli` 9); internal checks, ngspice simulation, repairs and reports work.
 
@@ -148,7 +157,8 @@ Every transaction works on a new copy (`data/projects/<pid>/work/<txn>`), shows 
 | Dashboard (import, live SSE, results/repair, PCB viewer, Gerber/drill, BOM, simulation, reports) + 1.3 UI overhaul | Implemented, built, browser-checked |
 | CLI verify/doctor/serve | Implemented, tested manually |
 | AGENTS.md / CLAUDE.md / setup_sandbox_tools.sh | Added in 1.3 |
-| Hosted multi-tenant mode, auth, malware scanning, physical tester integrations | Not implemented / out of scope |
+| Single shared bearer token, Host/Origin checks, rate and size caps | Implemented, tested |
+| Hosted multi-tenant mode, per-user auth, malware scanning, physical tester integrations | Not implemented / out of scope |
 
 ## P2 features (v1.4+)
 

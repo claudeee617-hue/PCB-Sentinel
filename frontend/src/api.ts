@@ -1,38 +1,61 @@
+const TOKEN_KEY = "pcbSentinelToken";
+
+export function getToken(): string {
+  try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; }
+}
+
+function askToken(): string {
+  const t = (window.prompt("This PCB Sentinel server needs an API token (PCB_SENTINEL_API_TOKEN):") || "").trim();
+  try { if (t) sessionStorage.setItem(TOKEN_KEY, t); } catch { /* storage blocked: token lasts for this call only */ }
+  return t;
+}
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const t = getToken();
+  return t ? { ...extra, Authorization: `Bearer ${t}` } : extra;
+}
+
+// Sends the request; on 401 asks for the token once and retries.
+async function authedFetch(path: string, init: RequestInit = {}, headers: Record<string, string> = {}): Promise<Response> {
+  let r = await fetch(path, { ...init, headers: authHeaders(headers) });
+  if (r.status === 401 && askToken()) r = await fetch(path, { ...init, headers: authHeaders(headers) });
+  return r;
+}
+
 export async function apiGet(path: string): Promise<any> {
-  const r = await fetch(path);
+  const r = await authedFetch(path);
   if (!r.ok) throw new Error((await r.json().catch(() => ({ detail: r.statusText }))).detail || r.statusText);
   return r.json();
 }
 
 export async function apiPost(path: string, body: any): Promise<any> {
-  const r = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body ?? {}),
-  });
+  const r = await authedFetch(path, { method: "POST", body: JSON.stringify(body ?? {}) }, { "Content-Type": "application/json" });
   const data = await r.json().catch(() => ({ detail: r.statusText }));
   if (!r.ok) throw new Error(data.detail || r.statusText);
   return data;
 }
 
 export async function uploadZip(file: File, onProgress?: (pct: number) => void): Promise<any> {
-  return new Promise((resolve, reject) => {
+  const send = (): Promise<{ status: number; text: string }> => new Promise((resolve, reject) => {
     const fd = new FormData();
     fd.append("file", file, file.name);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/projects/import");
+    const t = getToken();
+    if (t) xhr.setRequestHeader("Authorization", `Bearer ${t}`);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100));
     };
-    xhr.onload = () => {
-      let data: any = {};
-      try { data = JSON.parse(xhr.responseText); } catch { data = { detail: xhr.responseText }; }
-      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
-      else reject(new Error(data.detail || `Upload failed (${xhr.status})`));
-    };
+    xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
     xhr.onerror = () => reject(new Error("Network error while uploading"));
     xhr.send(fd);
   });
+  let res = await send();
+  if (res.status === 401 && askToken()) res = await send();
+  let data: any = {};
+  try { data = JSON.parse(res.text); } catch { data = { detail: res.text }; }
+  if (res.status >= 200 && res.status < 300) return data;
+  throw new Error(data.detail || `Upload failed (${res.status})`);
 }
 
 export function esc(s: any): string {
