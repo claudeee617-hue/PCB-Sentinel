@@ -22,6 +22,7 @@ from ..engine import bundle as bundle_mod
 from ..engine import compare as compare_mod
 from ..engine import projects_admin as admin_mod
 from ..engine import repair as repair_mod
+from ..engine import testbench as testbench_mod
 from ..engine import reports as reports_mod
 from ..engine.checks import REGISTRY
 from ..engine.orchestrator import (
@@ -50,6 +51,7 @@ QUEUED_LOCK = threading.Lock()
 
 IMPORT_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_IMPORTS_PER_HOUR", 60)
 JOB_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_JOBS_PER_HOUR", 120)
+TESTBENCH_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_TESTBENCHES_PER_HOUR", 120)
 MAX_DATA_BYTES = int(float(os.environ.get("PCB_SENTINEL_MAX_DATA_MB", "10240")) * 1024 * 1024)
 MAX_OPTIONS_BYTES = 64 * 1024
 
@@ -443,6 +445,26 @@ def job_waveforms(jid: str):
     if not job:
         raise HTTPException(404, "Job not found")
     return {"waveforms": job.get("waveforms", {})}
+
+
+@app.get("/api/jobs/{jid}/testbenches")
+def job_testbenches(jid: str):
+    """Generate safe passive-circuit SPICE testbenches from the parsed schematic."""
+    job_d = STORE.get_job(jid)
+    if not job_d:
+        raise HTTPException(404, "Job not found")
+    _rate_limited(TESTBENCH_LIMIT, "testbench generations")
+    rec = STORE.get_project(job_d["project_id"])
+    if not rec:
+        raise HTTPException(404, "Project not found")
+    pdir = _project_dir(rec["id"])
+    active_rel = rec.get("working_dir") or rec.get("source_dir", "source")
+    active_dir = pdir / active_rel
+    if not active_dir.exists():
+        active_dir = pdir / rec.get("source_dir", "source")
+    manifest = build_manifest(active_dir) if rec.get("working_dir") else rec["manifest"]
+    ctx = load_project(active_dir, manifest, rec["selected_candidate"], project_id=rec["id"])
+    return testbench_mod.build_testbenches(ctx, job_d.get("options", {}))
 
 
 class ApplyBody(BaseModel):
