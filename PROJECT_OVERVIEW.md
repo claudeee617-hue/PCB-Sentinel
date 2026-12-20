@@ -65,7 +65,7 @@ python3 -m venv .venv
 (cd frontend && npm ci && npm run build)
 .venv/bin/pcb-sentinel doctor
 .venv/bin/pcb-sentinel verify samples/DemoBoard.zip --profile Deep --out out/demo --bundle
-.venv/bin/pcb-sentinel serve --host 0.0.0.0 --port 8000
+.venv/bin/pcb-sentinel serve --port 8000
 ```
 Real tools need env vars:
 ```

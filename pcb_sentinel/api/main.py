@@ -8,7 +8,8 @@ import shutil
 import threading
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -32,6 +33,7 @@ from ..intake import (
 )
 from ..models import Job, new_id, now_iso
 from ..parsers import load_project
+from ..security import HourlyLimit, check_request, dir_size_bytes
 from ..store import Store, job_from_dict
 from ..tools import detect_toolchain
 
@@ -45,6 +47,19 @@ MAX_QUEUED_JOBS = max(0, int(os.environ.get("PCB_SENTINEL_MAX_QUEUED_JOBS", "8")
 JOB_SEMAPHORE = threading.Semaphore(MAX_CONCURRENT_JOBS)
 QUEUED_COUNT = {"n": 0}
 QUEUED_LOCK = threading.Lock()
+
+IMPORT_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_IMPORTS_PER_HOUR", 60)
+JOB_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_JOBS_PER_HOUR", 120)
+MAX_DATA_BYTES = int(float(os.environ.get("PCB_SENTINEL_MAX_DATA_MB", "10240")) * 1024 * 1024)
+MAX_OPTIONS_BYTES = 64 * 1024
+
+
+def _rate_limited(limit: HourlyLimit, what: str) -> None:
+    wait = limit.take()
+    if wait:
+        raise HTTPException(status_code=429, detail=f"Too many {what} in the last hour; try again later.",
+                            headers={"Retry-After": str(int(wait))})
+
 
 def _allowed_origins() -> list[str]:
     raw = os.environ.get("PCB_SENTINEL_CORS_ORIGINS", "")
@@ -66,6 +81,16 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
 )
+
+
+@app.middleware("http")
+async def network_guard(request: Request, call_next):
+    refusal = check_request(request.method, request.url.path, request.headers, _allowed_origins())
+    if refusal:
+        status, detail = refusal
+        headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+        return JSONResponse(status_code=status, content={"detail": detail}, headers=headers)
+    return await call_next(request)
 
 
 def _project_dir(pid: str) -> Path:
@@ -132,37 +157,18 @@ def profiles():
     }
 
 
-@app.post("/api/projects/import")
-async def import_project(file: UploadFile = File(...)):
-    if not file.filename or not file.filename.lower().endswith(".zip"):
-        raise HTTPException(status_code=400, detail="Upload one complete project ZIP file.")
-    pid = new_id("P-")
-    pdir = _project_dir(pid)
-    pdir.mkdir(parents=True, exist_ok=True)
-    tmp = pdir / "upload.zip"
-    size = 0
-    with open(tmp, "wb") as out:
-        while True:
-            chunk = await file.read(1 << 20)
-            if not chunk:
-                break
-            size += len(chunk)
-            if size > 100 * 1024 * 1024:
-                out.close()
-                tmp.unlink(missing_ok=True)
-                shutil.rmtree(pdir, ignore_errors=True)
-                raise HTTPException(status_code=400, detail="Archive exceeds the 100 MB compressed size limit.")
-            out.write(chunk)
+def _ingest_upload(tmp: Path, pdir: Path, filename: str) -> tuple[dict | None, JSONResponse | None]:
+    """Blocking part of an import (validate, extract, classify). Runs in a worker thread."""
     ok, reason, details = inspect_zip(tmp)
     if not ok:
         shutil.rmtree(pdir, ignore_errors=True)
-        return JSONResponse(status_code=400, content={"detail": f"Archive rejected: {reason}", "reason": reason, "details": details})
+        return None, JSONResponse(status_code=400, content={"detail": f"Archive rejected: {reason}", "reason": reason, "details": details})
     source_dir = pdir / "source"
     try:
         extracted, rejected = extract_zip_safe(tmp, source_dir)
     except ArchiveRejected as e:
         shutil.rmtree(pdir, ignore_errors=True)
-        return JSONResponse(status_code=400, content={"detail": f"Archive rejected: {e.reason}", "reason": e.reason, "details": e.details})
+        return None, JSONResponse(status_code=400, content={"detail": f"Archive rejected: {e.reason}", "reason": e.reason, "details": e.details})
     os.chmod(tmp, 0o444)
     manifest = build_manifest(source_dir)
     candidates = discover_candidates(source_dir, manifest)
@@ -172,8 +178,8 @@ async def import_project(file: UploadFile = File(...)):
     optional = ["kicad_schematic", "kicad_pcb", "gerber", "excellon_drill", "bom", "placement", "step_model", "wrl_model"]
     missing_optional = [t for t in optional if types.get(t, 0) == 0]
     rec = {
-        "id": pid, "name": (candidates[0]["name"] if candidates else Path(file.filename).stem),
-        "created_at": now_iso(), "zip_name": file.filename, "zip_sha256": sha256_file(tmp),
+        "id": pdir.name, "name": (candidates[0]["name"] if candidates else Path(filename).stem),
+        "created_at": now_iso(), "zip_name": filename, "zip_sha256": sha256_file(tmp),
         "source_dir": "source", "manifest": manifest, "candidates": candidates,
         "selected_candidate": candidates[0] if len(candidates) == 1 else None,
         "status": "ready" if len(candidates) == 1 else ("needs_selection" if len(candidates) > 1 else "no_project"),
@@ -192,8 +198,38 @@ async def import_project(file: UploadFile = File(...)):
             },
         },
     }
+    return rec, None
+
+
+@app.post("/api/projects/import")
+async def import_project(file: UploadFile = File(...)):
+    if not file.filename or not file.filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Upload one complete project ZIP file.")
+    _rate_limited(IMPORT_LIMIT, "imports")
+    if await run_in_threadpool(dir_size_bytes, DATA_DIR) > MAX_DATA_BYTES:
+        raise HTTPException(status_code=507, detail="Data directory is over its size quota; delete old projects first.")
+    pid = new_id("P-")
+    pdir = _project_dir(pid)
+    pdir.mkdir(parents=True, exist_ok=True)
+    tmp = pdir / "upload.zip"
+    size = 0
+    with open(tmp, "wb") as out:
+        while True:
+            chunk = await file.read(1 << 20)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > 100 * 1024 * 1024:
+                out.close()
+                tmp.unlink(missing_ok=True)
+                shutil.rmtree(pdir, ignore_errors=True)
+                raise HTTPException(status_code=400, detail="Archive exceeds the 100 MB compressed size limit.")
+            out.write(chunk)
+    rec, error = await run_in_threadpool(_ingest_upload, tmp, pdir, file.filename)
+    if error is not None:
+        return error
     STORE.save_project(rec)
-    return {"project": _project_summary(rec), "candidates": candidates, "manifest": manifest,
+    return {"project": _project_summary(rec), "candidates": rec["candidates"], "manifest": rec["manifest"],
             "status": rec["status"], "import": rec["import"]}
 
 
@@ -250,6 +286,9 @@ def create_job(pid: str, body: JobBody):
     if body.manufacturer not in MANUFACTURER_PROFILES:
         raise HTTPException(400, f"Unknown manufacturer profile: {body.manufacturer}")
     options = dict(body.options or {})
+    if len(json.dumps(options, default=str)) > MAX_OPTIONS_BYTES:
+        raise HTTPException(400, "Job options are too large (limit 64 KB).")
+    _rate_limited(JOB_LIMIT, "verification jobs")
     options["manufacturer"] = body.manufacturer
     job = Job(project_id=pid, profile=body.profile, options=options)
     job.status = "queued"

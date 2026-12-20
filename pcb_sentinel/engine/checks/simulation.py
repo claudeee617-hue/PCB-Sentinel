@@ -60,7 +60,7 @@ def _extract_passives(ctx: CheckContext):
         if not n1 or not n2 or n1 == n2:
             continue
         val = parse_value(s.value, kind)
-        if val is None or val <= 0:
+        if val is None or not math.isfinite(val) or val <= 0:
             continue
         out.append({"ref": s.ref, "kind": kind, "value": val, "raw": s.value, "n1": n1, "n2": n2, "sym": s})
     return out

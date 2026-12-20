@@ -23,7 +23,7 @@ This file tells any AI agent (Claude, Codex, etc.) exactly what to do in a fresh
    .venv/bin/pytest -q
    .venv/bin/pcb-sentinel verify samples/DemoBoard.zip --profile Deep --out out/demo --bundle
    ```
-5. To show the dashboard: `.venv/bin/pcb-sentinel serve --host 0.0.0.0 --port 8000` (or `cd frontend && npm run dev` on :3000 with the API on :8000).
+5. To show the dashboard: `.venv/bin/pcb-sentinel serve --port 8000` (binds 127.0.0.1; or `cd frontend && npm run dev` on :3000 with the API on :8000). `serve` **refuses** a non-loopback `--host` unless `PCB_SENTINEL_API_TOKEN` (16+ chars) is set, because the API has no login of its own. Never work around that by exporting `PCB_SENTINEL_ALLOW_INSECURE_BIND=1` on a machine that other people can reach.
 
 ## Facts an agent must not get wrong
 

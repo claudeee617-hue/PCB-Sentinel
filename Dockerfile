@@ -19,7 +19,11 @@ FROM python:3.12-slim-bookworm AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PCB_SENTINEL_DATA=/data
+    PCB_SENTINEL_DATA=/data \
+    PCB_SENTINEL_ALLOW_INSECURE_BIND=1
+# ^ The server must listen on 0.0.0.0 inside the container. That is only safe when the port is
+#   published on 127.0.0.1 (see "Run" above). To publish it beyond this machine, set
+#   -e PCB_SENTINEL_API_TOKEN=<16+ random characters> so every /api call requires a bearer token.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ngspice curl \
     && rm -rf /var/lib/apt/lists/*

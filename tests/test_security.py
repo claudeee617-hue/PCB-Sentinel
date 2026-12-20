@@ -1,0 +1,157 @@
+"""Network-exposure hardening: bind refusal, bearer token, Host/Origin checks, limits."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from pcb_sentinel import security
+from pcb_sentinel.api import main as api_main
+from pcb_sentinel.cli import main as cli_main
+
+TOKEN = "t" * 24
+
+
+@pytest.fixture()
+def client():
+    return TestClient(api_main.app)
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    for name in (security.ENV_TOKEN, security.ENV_ALLOWED_HOSTS, security.ENV_ALLOW_INSECURE_BIND):
+        monkeypatch.delenv(name, raising=False)
+
+
+# ---------- binding ----------
+
+def test_loopback_bind_is_always_allowed():
+    for host in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        assert security.bind_refusal(host) == ""
+
+
+def test_public_bind_refused_without_token():
+    for host in ("0.0.0.0", "::", "192.168.1.20", "example.com"):
+        assert "Refusing to listen" in security.bind_refusal(host)
+
+
+def test_public_bind_allowed_with_token_or_explicit_opt_out(monkeypatch):
+    monkeypatch.setenv(security.ENV_TOKEN, TOKEN)
+    assert security.bind_refusal("0.0.0.0") == ""
+    monkeypatch.delenv(security.ENV_TOKEN)
+    monkeypatch.setenv(security.ENV_ALLOW_INSECURE_BIND, "1")
+    assert security.bind_refusal("0.0.0.0") == ""
+
+
+def test_short_token_is_rejected(monkeypatch):
+    monkeypatch.setenv(security.ENV_TOKEN, "short")
+    assert "at least" in security.bind_refusal("0.0.0.0")
+
+
+def test_cli_serve_refuses_public_bind(capsys):
+    assert cli_main(["serve", "--host", "0.0.0.0", "--port", "8765"]) == 2
+    assert "Refusing to listen" in capsys.readouterr().err
+
+
+# ---------- bearer token ----------
+
+def test_token_required_for_api_but_not_health_or_dashboard(client, monkeypatch):
+    monkeypatch.setenv(security.ENV_TOKEN, TOKEN)
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/").status_code == 200
+    r = client.get("/api/projects")
+    assert r.status_code == 401 and r.headers["www-authenticate"] == "Bearer"
+    assert client.get("/api/projects", headers={"Authorization": "Bearer nope"}).status_code == 401
+    assert client.get("/api/projects", headers={"Authorization": f"Basic {TOKEN}"}).status_code == 401
+    assert client.get("/api/projects", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 200
+
+
+def test_token_blocks_import_and_job_creation(client, monkeypatch):
+    monkeypatch.setenv(security.ENV_TOKEN, TOKEN)
+    r = client.post("/api/projects/import", files={"file": ("a.zip", b"x", "application/zip")})
+    assert r.status_code == 401
+    assert client.post("/api/projects/P-1/jobs", json={}).status_code == 401
+
+
+# ---------- Host / Origin (no token configured) ----------
+
+def test_foreign_host_header_is_refused(client):
+    r = client.get("/api/projects", headers={"Host": "evil.example.com"})
+    assert r.status_code == 403 and "Host not allowed" in r.text
+
+
+def test_extra_host_can_be_allowed(client, monkeypatch):
+    monkeypatch.setenv(security.ENV_ALLOWED_HOSTS, "lab.example.com")
+    assert client.get("/api/projects", headers={"Host": "lab.example.com:8000"}).status_code == 200
+
+
+def test_cross_origin_post_is_refused(client):
+    r = client.post("/api/projects/P-x/select", json={"candidate_id": "c"}, headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403
+    r = client.post("/api/projects/P-x/select", json={"candidate_id": "c"}, headers={"Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 403
+
+
+def test_same_origin_post_passes_the_guard(client):
+    # The guard lets it through; the handler then answers 404 for the unknown project.
+    r = client.post("/api/projects/P-x/select", json={"candidate_id": "c"}, headers={"Origin": "http://testserver"})
+    assert r.status_code == 404
+    r = client.post("/api/projects/P-x/select", json={"candidate_id": "c"}, headers={"Origin": "http://localhost:3000"})
+    assert r.status_code == 404
+
+
+# ---------- limits ----------
+
+def test_import_rate_limit(client, monkeypatch):
+    limit = security.HourlyLimit("PCB_SENTINEL_TEST_UNUSED", 1)
+    monkeypatch.setattr(api_main, "IMPORT_LIMIT", limit)
+    first = client.post("/api/projects/import", files={"file": ("a.zip", b"not a zip", "application/zip")})
+    assert first.status_code == 400
+    second = client.post("/api/projects/import", files={"file": ("a.zip", b"not a zip", "application/zip")})
+    assert second.status_code == 429 and int(second.headers["retry-after"]) >= 1
+
+
+def test_import_refused_over_storage_quota(client, monkeypatch):
+    monkeypatch.setattr(api_main, "MAX_DATA_BYTES", 0)
+    api_main.STORE.save_project({"id": "P-quota", "name": "q", "created_at": "", "status": "ready"})
+    r = client.post("/api/projects/import", files={"file": ("a.zip", b"x", "application/zip")})
+    assert r.status_code == 507
+
+
+def test_job_options_size_and_rate_limit(client, sample_zip, no_external_tools, monkeypatch):
+    r = client.post("/api/projects/import", files={"file": ("DemoBoard.zip", sample_zip.read_bytes(), "application/zip")})
+    assert r.status_code == 200, r.text
+    pid = r.json()["project"]["id"]
+    big = {"junk": "x" * (70 * 1024)}
+    assert client.post(f"/api/projects/{pid}/jobs", json={"options": big}).status_code == 400
+    monkeypatch.setattr(api_main, "JOB_LIMIT", security.HourlyLimit("PCB_SENTINEL_TEST_UNUSED", 1))
+    assert client.post(f"/api/projects/{pid}/jobs", json={"profile": "Quick"}).status_code == 200
+    second = client.post(f"/api/projects/{pid}/jobs", json={"profile": "Quick"})
+    assert second.status_code == 429 and "Retry-After" in second.headers
+
+
+def test_hourly_limit_window():
+    lim = security.HourlyLimit("PCB_SENTINEL_TEST_UNUSED", 2, window_s=0.2)
+    assert lim.take() == 0 and lim.take() == 0
+    assert lim.take() > 0
+    import time
+    time.sleep(0.25)
+    assert lim.take() == 0
+
+
+# ---------- simulation input ----------
+
+def test_non_finite_component_values_are_ignored():
+    from pcb_sentinel.engine.checks.simulation import _extract_passives
+
+    def sym(ref, value):
+        return SimpleNamespace(ref=ref, value=value, is_power=False,
+                               pins=[SimpleNamespace(number="1"), SimpleNamespace(number="2")])
+
+    sch = SimpleNamespace(
+        symbols=[sym("R1", "9" * 400), sym("R2", "10k")],
+        pin_to_net={("R1", "1"): "A", ("R1", "2"): "B", ("R2", "1"): "A", ("R2", "2"): "B"},
+    )
+    out = _extract_passives(SimpleNamespace(sch=sch))
+    assert [p["ref"] for p in out] == ["R2"]

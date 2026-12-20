@@ -1,5 +1,5 @@
 import "./style.css";
-import { apiGet, apiPost, uploadZip, esc, pct, num, toast } from "./api";
+import { apiGet, apiPost, uploadZip, esc, pct, num, toast, getToken } from "./api";
 import { mountBoard, findingXY } from "./boardView";
 import { drawWaveform, drawDrillMap } from "./charts";
 import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapters, mountAssistant, P2_NAV_ICONS } from "./p2";
@@ -171,11 +171,7 @@ function startStream(jid: string) {
   if (S.stream) { S.stream.close(); S.stream = null; }
   S.lastSeq = 0;
   S.live = { percent: 0, stages: S.job?.stages || [], checks: S.job?.checks || [], events: [] };
-  const es = new EventSource(`/api/jobs/${jid}/stream?after=0`);
-  S.stream = es;
-  es.onmessage = (ev) => {
-    let data: any;
-    try { data = JSON.parse(ev.data); } catch { return; }
+  const onData = (data: any, stop: () => void) => {
     if (data.type === "stage" && data.stage) {
       const st = S.live.stages.find((s: any) => s.id === data.stage.id);
       if (st) Object.assign(st, data.stage); else S.live.stages.push(data.stage);
@@ -188,11 +184,36 @@ function startStream(jid: string) {
       S.live.checks.push(data.check);
       renderLive();
     } else if (data.type === "done") {
-      es.close();
+      stop();
       S.stream = null;
       loadJob(jid, true);
       refreshProjects();
     }
+  };
+  if (getToken()) {
+    // EventSource cannot send an Authorization header, so poll the events endpoint instead.
+    let stopped = false;
+    let last = 0;
+    const timer = window.setInterval(async () => {
+      if (stopped) return;
+      try {
+        const r = await apiGet(`/api/jobs/${jid}/events?after=${last}`);
+        for (const ev of r.events || []) {
+          last = ev.seq;
+          if (stopped) return;
+          onData(ev, () => { stopped = true; window.clearInterval(timer); });
+        }
+      } catch { /* transient; retry on next tick */ }
+    }, 600);
+    S.stream = { close: () => { stopped = true; window.clearInterval(timer); } };
+    return;
+  }
+  const es = new EventSource(`/api/jobs/${jid}/stream?after=0`);
+  S.stream = es;
+  es.onmessage = (ev) => {
+    let data: any;
+    try { data = JSON.parse(ev.data); } catch { return; }
+    onData(data, () => es.close());
   };
   es.onerror = () => {
     // fall back to polling once
