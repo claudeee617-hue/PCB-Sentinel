@@ -115,6 +115,10 @@ Schematic (native ERC, static, hierarchy, labels, power, no-connect, net classes
 
 Every transaction works on a new copy (`data/projects/<pid>/work/<txn>`), shows a unified diff, re-runs all selected checks, rejects new errors and PASS→FAIL changes, and can be undone. The uploaded source is never modified.
 
+## Secure datasheet PDF extraction
+
+The **Datasheet PDF** dashboard view extracts candidate values from an uploaded datasheet locally. It checks the `.pdf` extension, `application/pdf` MIME type, `%PDF-` signature, size and page limits; rejects encrypted files and active/embedded content; runs passive `pypdf` text extraction only; discards the raw PDF; and stores only extraction JSON. Results include MPN/BOM matching, electrical and absolute-maximum ratings, pinout and package candidates, source page numbers, confidence levels, warnings for missing data, and a manual verification action. No external or AI service is used. See [`docs/datasheet_extraction.md`](docs/datasheet_extraction.md).
+
 ## What is new in 1.4
 
 - Packaging release: `Dockerfile` (ngspice + dashboard + `pcb-sentinel serve` on :8000), `.github/workflows/ci.yml` (tests, frontend, real-tools, docker), and housekeeping (unused imports/variables removed, Vite 8). No verification logic changed.
