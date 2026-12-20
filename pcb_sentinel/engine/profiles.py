@@ -68,4 +68,26 @@ MANUFACTURER_PROFILES = {
     # via hole 0.25 mm, annular ring 0.15 mm, copper-to-edge 0.2 mm, silk 0.15 mm.
     "jlcpcb-4layer": {
         "name": "JLCPCB 4-layer standard", "version": "2026.1", "max_layers": 4,
-        "min_track": 0.09, "min_clearance": 0.09, "min_drill": 0.25,
+        "min_track": 0.09, "min_clearance": 0.09, "min_drill": 0.25, "min_annular": 0.15,
+        "min_hole_to_hole": 0.25, "edge_clearance": 0.2, "min_silk_width": 0.15, "min_mask_sliver": 0.1,
+    },
+    # Source: https://www.pcbway.com/pcb_prototype/PCB_Manufacturing_tolerances.html (retrieved 2026-12-20).
+    # Standard 2-layer process. Min trace/spacing 0.1 mm manufacturable (0.15 mm recommended),
+    # min drill 0.2 mm, annular ring 0.15 mm. Hole-to-hole and edge clearance are not
+    # published as single numbers on that page; conservative values are used here.
+    "pcbway-2layer": {
+        "name": "PCBWay 2-layer standard", "version": "2026.1", "max_layers": 2,
+        "min_track": 0.1, "min_clearance": 0.1, "min_drill": 0.2, "min_annular": 0.15,
+        "min_hole_to_hole": 0.25, "edge_clearance": 0.3, "min_silk_width": 0.15, "min_mask_sliver": 0.1,
+    },
+    # Source: https://www.pcbway.com/pcb_prototype/4_Layer_pcb/150x100mm.html (retrieved 2026-12-20).
+    # Standard 4-layer process. Min trace/spacing 4 mil (0.1 mm), min hole 0.2 mm.
+    # Annular ring, hole-to-hole and edge clearance follow the PCBWay standard values above.
+    "pcbway-4layer": {
+        "name": "PCBWay 4-layer standard", "version": "2026.1", "max_layers": 4,
+        "min_track": 0.1, "min_clearance": 0.1, "min_drill": 0.2, "min_annular": 0.15,
+        "min_hole_to_hole": 0.25, "edge_clearance": 0.3, "min_silk_width": 0.15, "min_mask_sliver": 0.1,
+    },
+}
+
+DEFAULT_MANUFACTURER = "generic-2layer"
