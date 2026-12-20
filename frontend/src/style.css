@@ -513,3 +513,7 @@ canvas { display: block; background: #060b14; border: 1px solid var(--border); b
 
 /* Accessibility: visible keyboard focus for all interactive elements */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 3D viewer (P1.3) */
+#viewer3dc { display: block; width: 100%; border-radius: 12px; border: 1px solid var(--border); cursor: grab; }
+#viewer3dc:active { cursor: grabbing; }
