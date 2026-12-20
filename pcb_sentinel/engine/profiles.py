@@ -63,6 +63,9 @@ MANUFACTURER_PROFILES = {
         "min_track": 0.127, "min_clearance": 0.127, "min_drill": 0.3, "min_annular": 0.13,
         "min_hole_to_hole": 0.254, "edge_clearance": 0.3, "min_silk_width": 0.15, "min_mask_sliver": 0.1,
     },
-}
-
-DEFAULT_MANUFACTURER = "generic-2layer"
+    # Source: https://jlcpcb.com/capabilities/pcb-capabilities (retrieved 2026-12-20).
+    # Multilayer (4+ layer) standard process, 1 oz outer copper. Track/space 0.09 mm,
+    # via hole 0.25 mm, annular ring 0.15 mm, copper-to-edge 0.2 mm, silk 0.15 mm.
+    "jlcpcb-4layer": {
+        "name": "JLCPCB 4-layer standard", "version": "2026.1", "max_layers": 4,
+        "min_track": 0.09, "min_clearance": 0.09, "min_drill": 0.25,
