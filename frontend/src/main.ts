@@ -14,6 +14,7 @@ const ICON_PATHS: Record<string, string> = {
   assembly: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   simulation: '<path d="M3 12c2 0 2-6 4-6s2 12 4 12 2-10 4-10 2 4 6 4"/>',
   reports: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+  bomassist: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5M8 11h6M11 8v6"/>',
 };
 const LOGO = `<svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#818cf8"/></linearGradient></defs><path d="M13 6v-3M20 6v-3M27 6v-3M13 37v-3M20 37v-3M27 37v-3M6 13h-3M6 20h-3M6 27h-3M37 13h-3M37 20h-3M37 27h-3" stroke="url(#lg)" stroke-width="1.8" stroke-linecap="round"/><rect x="6.5" y="6.5" width="27" height="27" rx="8" stroke="url(#lg)" stroke-width="2" fill="rgba(34,211,238,.08)"/><rect class="m-chip" x="13" y="13" width="14" height="14" rx="3.5" fill="url(#lg)"/><circle cx="20" cy="20" r="2.4" fill="#06121e"/></svg>`;
 Object.assign(ICON_PATHS, P2_NAV_ICONS);
@@ -67,6 +68,7 @@ const S: any = {
   run: { profile: "Deep", manufacturer: "generic-2layer", options: "" },
   board: { zoom: 1, panX: 0, panY: 0, layers: {}, selectedFindingId: "" },
   simCircuit: "",
+  bomSearch: "",
   boardCleanup: null,
 };
 
@@ -82,6 +84,7 @@ const VIEWS = [
   ["board", "PCB viewer"],
   ["manufacturing", "Gerber & drill"],
   ["assembly", "BOM & placement"],
+  ["bomassist", "BOM assistant"],
   ["simulation", "Simulation"],
   ["compare", "Compare runs"],
   ["history", "Project history"],
@@ -89,7 +92,7 @@ const VIEWS = [
 ];
 
 function needsJob(v: string) {
-  return ["live", "results", "board", "manufacturing", "assembly", "simulation", "reports", "compare"].includes(v) || (v === "history" && !S.project);
+  return ["live", "results", "board", "manufacturing", "assembly", "bomassist", "simulation", "reports", "compare"].includes(v) || (v === "history" && !S.project);
 }
 
 function badge(state: string) {
@@ -593,6 +596,51 @@ function assemblyView() {
     </table></div>`;
 }
 
+function bomAssistantView() {
+  const ir = S.ir;
+  if (!ir) return `<h1>BOM assistant</h1><p class="sub">No parsed assembly data available. Run verification first.</p>`;
+  const schByRef: Record<string, any> = {};
+  for (const sym of ir.schematic?.symbols || []) schByRef[sym.ref] = sym;
+  const pcbRefs = new Set<string>((ir.board?.footprints || []).map((f: any) => f.ref));
+  const dsKeys = ["datasheet", "data sheet", "datasheet url", "datasheet link"];
+  const findField = (obj: any, keys: string[]) => {
+    if (!obj) return "";
+    for (const k of Object.keys(obj)) {
+      if (keys.includes(k.toLowerCase().trim())) return String(obj[k] || "");
+    }
+    return "";
+  };
+  const parts = (ir.bom || []).map((line: any) => {
+    const syms = (line.refs || []).map((r: string) => schByRef[r]).filter(Boolean);
+    const dsFromSch = syms.map((s: any) => findField(s.fields, dsKeys)).find(Boolean) || "";
+    const dsFromBom = findField(line.raw, dsKeys);
+    const datasheet = dsFromBom || dsFromSch;
+    const refsOnPcb = (line.refs || []).filter((r: string) => pcbRefs.has(r)).length;
+    return {
+      refs: line.refs || [], value: line.value || "", footprint: line.footprint || "", mpn: line.mpn || "",
+      qty: line.qty, datasheet, datasheetSource: dsFromBom ? "BOM" : (dsFromSch ? "schematic" : ""),
+      refsOnPcb, refsTotal: (line.refs || []).length, line: line.line,
+    };
+  });
+  const q = (S.bomSearch || "").toLowerCase().trim();
+  const shown = parts.filter((p: any) => !q || `${p.refs.join(" ")} ${p.value} ${p.footprint} ${p.mpn} ${p.datasheet}`.toLowerCase().includes(q));
+  const missingMpn = parts.filter((p: any) => !p.mpn).length;
+  const missingDs = parts.filter((p: any) => !p.datasheet).length;
+  return `
+  <h1>BOM assistant</h1>
+  <p class="sub">Local BOM part metadata helper. It matches BOM lines with schematic fields and PCB footprints. It does not call any external or AI service. Datasheet extraction from uploaded PDFs is a separate, secured feature.</p>
+  <div class="card">
+    <div class="toolbar">
+      <label class="small muted">Search <input id="bomsearch" value="${esc(S.bomSearch)}" placeholder="ref, value, MPN, footprint..." style="margin-left:6px" /></label>
+      <span class="badge b-${missingMpn ? "WARNING" : "PASS"}">${missingMpn} missing MPN</span>
+      <span class="badge b-${missingDs ? "WARNING" : "PASS"}">${missingDs} missing datasheet link</span>
+    </div>
+    <table><tr><th>Refs</th><th>Value</th><th>Footprint</th><th>MPN</th><th>Qty</th><th>PCB match</th><th>Datasheet</th></tr>
+    ${shown.map((p: any) => `<tr><td>${esc(p.refs.join(", "))}</td><td>${esc(p.value)}</td><td class="small">${esc(p.footprint)}</td><td class="small">${esc(p.mpn) || "<span class='muted'>missing</span>"}</td><td>${p.qty}</td><td>${p.refsOnPcb}/${p.refsTotal} ${p.refsOnPcb === p.refsTotal ? badge("PASS") : badge("FAIL")}</td><td class="small">${p.datasheet ? ((p.datasheet.startsWith("http://") || p.datasheet.startsWith("https://")) ? `<a href="${esc(p.datasheet)}" target="_blank" rel="noopener noreferrer">datasheet</a>` : esc(p.datasheet)) + ` <span class="muted">(${esc(p.datasheetSource)})</span>` : "<span class='muted'>not set</span>"}</td></tr>`).join("") || `<tr><td colspan="7" class="muted">No BOM lines match the search.</td></tr>`}
+    </table>
+  </div>`;
+}
+
 function simulationView() {
   const wfs = S.waveforms || {};
   const keys = Object.keys(wfs);
@@ -658,6 +706,7 @@ function render() {
     case "board": mainHtml = boardView(); break;
     case "manufacturing": mainHtml = manufacturingView(); break;
     case "assembly": mainHtml = assemblyView(); break;
+    case "bomassist": mainHtml = bomAssistantView(); break;
     case "simulation": mainHtml = simulationView(); break;
     case "reports": mainHtml = reportsView(); break;
     case "compare": mainHtml = compareView(); break;
@@ -800,6 +849,12 @@ function bind() {
   const simsel = $("#simselect") as HTMLSelectElement | null;
   if (simsel) simsel.addEventListener("change", () => { S.simCircuit = simsel.value; render(); });
 }
+
+  const bs = $("#bomsearch") as HTMLInputElement | null;
+  if (bs) {
+    bs.addEventListener("change", () => { S.bomSearch = bs.value; render(); });
+    bs.addEventListener("keydown", (e) => { if (e.key === "Enter") { S.bomSearch = bs.value; render(); } });
+  }
 
 async function doImport(file: File) {
   if (!file.name.toLowerCase().endsWith(".zip")) { toast("Upload one complete project ZIP file.", true); return; }

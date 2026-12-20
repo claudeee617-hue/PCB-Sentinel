@@ -187,6 +187,8 @@ def build_ir_summary(ctx: ProjectContext, waveforms: dict | None = None) -> dict
         out["schematic"] = {
             "file": sch.file, "symbols": [{"ref": s.ref, "value": s.value, "lib_id": s.lib_id, "x": s.x, "y": s.y,
                                            "rot": s.rot, "is_power": s.is_power, "footprint": s.footprint,
+                                           "in_bom": s.in_bom, "on_board": s.on_board, "dnp": s.dnp,
+                                           "fields": s.fields,
                                            "pins": [{"number": p.number, "name": p.name, "x": p.x, "y": p.y, "etype": p.etype} for p in s.pins]}
                                           for s in sch.symbols],
             "wires": [{"x1": w.x1, "y1": w.y1, "x2": w.x2, "y2": w.y2} for w in sch.wires],
@@ -206,7 +208,8 @@ def build_ir_summary(ctx: ProjectContext, waveforms: dict | None = None) -> dict
                               "hits": [{"x": h.x, "y": h.y, "d": h.diameter, "tool": h.tool, "plated": h.plated} for h in d.hits],
                               "slots": [{"x1": s.x1, "y1": s.y1, "x2": s.x2, "y2": s.y2, "d": s.diameter} for s in d.slots],
                               "extents": list(d.extents) if d.extents else None, "warnings": d.warnings})
-    out["bom"] = [{"refs": l.refs, "value": l.value, "footprint": l.footprint, "mpn": l.mpn, "qty": l.qty, "line": l.line} for l in ctx.boms]
+    out["bom"] = [{"refs": l.refs, "value": l.value, "footprint": l.footprint, "mpn": l.mpn, "qty": l.qty,
+                   "line": l.line, "raw": l.raw} for l in ctx.boms]
     out["placements"] = [{"ref": r.ref, "x": r.x, "y": r.y, "rot": r.rot, "side": r.side, "line": r.line} for r in ctx.placements]
     return out
 
