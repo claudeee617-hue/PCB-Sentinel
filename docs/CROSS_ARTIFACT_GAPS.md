@@ -10,13 +10,16 @@
 - placement_vs_pcb: pick-and-place references/position/rotation vs PCB.
 - models3d: 3D model references/resolution vs PCB.
 
-## Gaps identified
-- Schematic vs BOM reference parity (implemented: sch_bom_parity).
-- BOM vs placement reference parity (implemented: bom_placement_parity).
-- Schematic vs placement reference parity (not yet implemented).
-- Gerber vs drill alignment (not yet implemented).
-- BOM value/footprint vs schematic symbol value/footprint (not yet implemented).
-- Placement side/position vs schematic placement hints (not yet implemented).
+## Implemented in this item
+- sch_bom_parity: schematic references vs BOM references.
+- bom_placement_parity: BOM references vs pick-and-place references.
+- sch_placement_parity: schematic references vs pick-and-place references.
+- bom_sch_value_footprint: BOM value and footprint vs schematic symbol.
+- gerber_drill_alignment: drill hits vs Gerber board outline.
+
+## Remaining gaps
+- Placement side/position vs schematic placement hints: not implementable because schematic has no placement hints.
+- Additional value/footprint comparison for PCB footprints vs BOM (partly covered by bom_vs_pcb).
 
 ## Notes
 Each implemented check returns NOT_APPLICABLE when a required artifact is missing.

@@ -56,3 +56,82 @@ def test_bom_placement_parity_na(sample_zip, tmp_path):
     ctx.placements = []
     res = REGISTRY["bom_placement_parity"].run(CheckContext(project=ctx))
     assert res.state == "NOT_APPLICABLE"
+
+
+def test_sch_placement_parity_negative(sample_zip, tmp_path):
+    ctx = _ctx(sample_zip, tmp_path)
+    # remove one placement to create mismatch
+    ctx.placements = ctx.placements[1:]
+    res = REGISTRY["sch_placement_parity"].run(CheckContext(project=ctx))
+    assert res.state == "FAIL"
+
+
+def test_sch_placement_parity_positive(sample_zip, tmp_path):
+    ctx = _ctx(sample_zip, tmp_path)
+    sch_refs = {s.ref for s in ctx.schematic.symbols
+                if getattr(s, "on_board", True) and not getattr(s, "is_power", False)}
+    from pcb_sentinel.ir import PlacementRow
+    ctx.placements = [PlacementRow(ref=r) for r in sorted(sch_refs)]
+    res = REGISTRY["sch_placement_parity"].run(CheckContext(project=ctx))
+    assert res.state == "PASS"
+
+
+def test_sch_placement_parity_na(sample_zip, tmp_path):
+    ctx = _ctx(sample_zip, tmp_path)
+    ctx.placements = []
+    res = REGISTRY["sch_placement_parity"].run(CheckContext(project=ctx))
+    assert res.state == "NOT_APPLICABLE"
+
+
+def test_bom_sch_value_footprint_negative(sample_zip, tmp_path):
+    ctx = _ctx(sample_zip, tmp_path)
+    # tamper first BOM line value
+    if ctx.boms:
+        ctx.boms[0].value = "TAMPERED_VALUE_999"
+    res = REGISTRY["bom_sch_value_footprint"].run(CheckContext(project=ctx))
+    assert res.state == "FAIL"
+
+
+def test_bom_sch_value_footprint_positive(sample_zip, tmp_path):
+    ctx = _ctx(sample_zip, tmp_path)
+    # align BOM values/footprints to schematic
+    sym_by_ref = {s.ref: s for s in ctx.schematic.symbols}
+    for line in ctx.boms:
+        for r in line.refs:
+            sym = sym_by_ref.get(r)
+            if sym:
+                line.value = sym.value
+                line.footprint = sym.footprint
+    res = REGISTRY["bom_sch_value_footprint"].run(CheckContext(project=ctx))
+    assert res.state == "PASS"
+
+
+def test_bom_sch_value_footprint_na(sample_zip, tmp_path):
+    ctx = _ctx(sample_zip, tmp_path)
+    ctx.boms = []
+    res = REGISTRY["bom_sch_value_footprint"].run(CheckContext(project=ctx))
+    assert res.state == "NOT_APPLICABLE"
+
+
+def test_gerber_drill_alignment_negative(sample_zip, tmp_path):
+    ctx = _ctx(sample_zip, tmp_path)
+    # push a drill hit far outside outline
+    for d in ctx.drills:
+        if d.hits:
+            d.hits[0].x = 1e6
+            break
+    res = REGISTRY["gerber_drill_alignment"].run(CheckContext(project=ctx))
+    assert res.state == "FAIL"
+
+
+def test_gerber_drill_alignment_positive(sample_zip, tmp_path):
+    ctx = _ctx(sample_zip, tmp_path)
+    res = REGISTRY["gerber_drill_alignment"].run(CheckContext(project=ctx))
+    assert res.state == "PASS"
+
+
+def test_gerber_drill_alignment_na(sample_zip, tmp_path):
+    ctx = _ctx(sample_zip, tmp_path)
+    ctx.gerbers = [g for g in ctx.gerbers if g.layer != "Edge.Cuts"]
+    res = REGISTRY["gerber_drill_alignment"].run(CheckContext(project=ctx))
+    assert res.state == "NOT_APPLICABLE"

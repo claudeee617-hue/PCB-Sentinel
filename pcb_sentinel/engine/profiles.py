@@ -13,7 +13,7 @@ PROFILES = {
                    "schematic_static", "connectivity", "board_outline", "track_width", "clearance",
                    "copper_edge", "annular_ring", "hole_spacing", "courtyard_overlap", "via_checks",
                    "zone_checks", "silk_width", "silk_over_pad", "mask_sliver", "mask_bridge", "gerber_completeness", "gerber_vs_pcb", "drill_vs_pcb",
-                   "sch_pcb_parity", "bom_checks", "bom_vs_pcb", "sch_bom_parity", "bom_placement_parity", "placement_vs_pcb", "models3d",
+                   "sch_pcb_parity", "bom_checks", "bom_vs_pcb", "sch_bom_parity", "sch_placement_parity", "bom_placement_parity", "bom_sch_value_footprint", "placement_vs_pcb", "models3d",
                    "power_integrity"],
     },
     "Deep": {
@@ -22,7 +22,7 @@ PROFILES = {
                    "schematic_static", "connectivity", "board_outline", "track_width", "clearance",
                    "copper_edge", "annular_ring", "hole_spacing", "courtyard_overlap", "via_checks",
                    "zone_checks", "silk_width", "silk_over_pad", "mask_sliver", "mask_bridge", "gerber_completeness", "gerber_vs_pcb", "drill_vs_pcb",
-                   "sch_pcb_parity", "bom_checks", "bom_vs_pcb", "sch_bom_parity", "bom_placement_parity", "placement_vs_pcb", "models3d",
+                   "sch_pcb_parity", "bom_checks", "bom_vs_pcb", "sch_bom_parity", "sch_placement_parity", "bom_placement_parity", "bom_sch_value_footprint", "placement_vs_pcb", "models3d",
                    "power_integrity", "simulation"],
     },
     "High-Speed": {
@@ -31,7 +31,7 @@ PROFILES = {
                    "schematic_static", "connectivity", "board_outline", "track_width", "clearance",
                    "copper_edge", "annular_ring", "hole_spacing", "courtyard_overlap", "via_checks",
                    "zone_checks", "silk_width", "silk_over_pad", "mask_sliver", "mask_bridge", "gerber_completeness", "gerber_vs_pcb", "drill_vs_pcb",
-                   "sch_pcb_parity", "bom_checks", "bom_vs_pcb", "sch_bom_parity", "bom_placement_parity", "placement_vs_pcb", "models3d",
+                   "sch_pcb_parity", "bom_checks", "bom_vs_pcb", "sch_bom_parity", "sch_placement_parity", "bom_placement_parity", "bom_sch_value_footprint", "placement_vs_pcb", "models3d",
                    "power_integrity", "simulation", "highspeed"],
     },
     "Manufacturing": {
@@ -39,7 +39,7 @@ PROFILES = {
         "checks": ["project_integrity", "pcb_parse", "native_drc", "board_outline", "track_width",
                    "clearance", "copper_edge", "annular_ring", "hole_spacing", "via_checks",
                    "silk_width", "silk_over_pad", "mask_sliver", "mask_bridge", "gerber_completeness", "gerber_vs_pcb", "drill_vs_pcb", "bom_checks",
-                   "bom_vs_pcb", "sch_bom_parity", "bom_placement_parity", "placement_vs_pcb", "models3d"],
+                   "bom_vs_pcb", "sch_bom_parity", "sch_placement_parity", "bom_placement_parity", "bom_sch_value_footprint", "placement_vs_pcb", "models3d"],
     },
     "Custom": {
         "description": "User selects checks, rule sets and external engines.",
