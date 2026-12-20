@@ -848,13 +848,13 @@ function bind() {
   if (fit) fit.addEventListener("click", () => { S.board.zoom = 1; S.board.panX = 0; S.board.panY = 0; render(); });
   const simsel = $("#simselect") as HTMLSelectElement | null;
   if (simsel) simsel.addEventListener("change", () => { S.simCircuit = simsel.value; render(); });
-}
 
   const bs = $("#bomsearch") as HTMLInputElement | null;
   if (bs) {
     bs.addEventListener("change", () => { S.bomSearch = bs.value; render(); });
     bs.addEventListener("keydown", (e) => { if (e.key === "Enter") { S.bomSearch = bs.value; render(); } });
   }
+}
 
 async function doImport(file: File) {
   if (!file.name.toLowerCase().endsWith(".zip")) { toast("Upload one complete project ZIP file.", true); return; }
