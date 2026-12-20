@@ -104,12 +104,14 @@ class NativeErcCheck(Check):
             return self.result(NOT_APPLICABLE, [], "No schematic file in project")
         tool = ctx.toolchain.get("kicad-cli", {})
         if not tool.get("available"):
-            return self.result(BLOCKED, [finding(self.id, "Native ERC not run: kicad-cli is not installed", state=BLOCKED,
+            note = tool.get("note") or "kicad-cli is not available"
+            return self.result(BLOCKED, [finding(self.id, "Native ERC not run: kicad-cli is unavailable", state=BLOCKED,
                                                  severity=WARNING, category="schematic",
-                                                 explanation="kicad-cli was not found on this machine, so KiCad's own ERC engine did not run.",
+                                                 explanation=note,
                                                  why_it_matters="Internal schematic checks run instead, but they do not replace KiCad ERC.",
-                                                 evidence=tool.get("note", ""), confidence="high")],
-                               "kicad-cli not installed; internal schematic_static checks still run")
+                                                 evidence=note, confidence="high")],
+                               f"kicad-cli unavailable; internal schematic_static checks still run ({note[:160]})",
+                               metrics={"tool_state": "BLOCKED", "reason": note})
         from ...tools import native_checks_unsupported_reason
         why_not = native_checks_unsupported_reason(tool)
         if why_not:

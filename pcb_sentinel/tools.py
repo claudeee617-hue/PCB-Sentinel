@@ -42,16 +42,39 @@ def staged_kicad(source_dir, prefix: str = "pcbs_kicad_"):
         shutil.rmtree(stage, ignore_errors=True)
 
 
-def _run_version(cmd: list[str], timeout: float = 5.0) -> str:
+def _probe_version(cmd: list[str], kind: str, timeout: float = 5.0) -> tuple[str, str]:
+    """Run a tool's version command.
+
+    Returns (version, error). A tool counts as available only when the command exits 0
+    AND its output contains a real version. A wrapper that prints a chroot/permission
+    error is not a working tool, even if the executable exists on disk.
+    """
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        out = (p.stdout or "") + (p.stderr or "")
-        lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
-        # ngspice prints a decorative "******" banner line before the version line
-        lines = [ln for ln in lines if ln.strip("*# =-")] or lines
-        return lines[0].strip("* ").strip() if lines else ""
-    except Exception:
-        return ""
+    except subprocess.TimeoutExpired:
+        return "", f"version command timed out after {timeout:g}s"
+    except OSError as e:
+        return "", f"could not execute version command: {e}"
+    out = (p.stdout or "") + (p.stderr or "")
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    # ngspice prints a decorative "******" banner line before the version line
+    clean = [ln for ln in lines if ln.strip("*# =-")] or lines
+    if p.returncode != 0:
+        first = (lines[0] if lines else "no output")[:240]
+        return "", f"version command exited with code {p.returncode}: {first}"
+    for line in clean:
+        text = line.strip("* ").strip()
+        if kind == "kicad":
+            m = re.search(r"(?<![\w.])(\d+\.\d+(?:\.\d+)?)(?![\w.])", text)
+            if m:
+                return m.group(1), ""
+        elif kind == "ngspice":
+            if re.search(r"\bngspice[- ]?\d+(?:\.\d+)*\b", text, re.I):
+                return text, ""
+        elif text:
+            return text, ""
+    first = (clean[0] if clean else "no output")[:240]
+    return "", f"version command produced no recognizable {kind} version: {first}"
 
 
 def detect_toolchain() -> dict:
@@ -61,24 +84,42 @@ def detect_toolchain() -> dict:
     kicad = resolve_tool_path(os.environ.get("PCB_SENTINEL_KICAD_CLI") or shutil.which("kicad-cli") or "")
     info = ToolInfo(name="kicad-cli")
     if kicad and os.path.exists(kicad):
-        ver = _run_version([kicad, "version"])
-        info.available = True
+        ver, err = _probe_version([kicad, "version"], "kicad")
         info.path = kicad
-        info.version = ver or "unknown"
+        if ver:
+            info.available = True
+            info.version = ver
+            info.state = "AVAILABLE"
+        else:
+            info.available = False
+            info.version = ""
+            info.state = "BLOCKED"
+            info.note = (f"BLOCKED: kicad-cli exists at {kicad} but cannot run: {err}. "
+                         "Native ERC/DRC and export regeneration are BLOCKED; internal parsers still run.")
     else:
-        info.note = "kicad-cli not found. Native ERC/DRC and export regeneration are BLOCKED; internal parsers still run."
+        info.state = "BLOCKED"
+        info.note = "BLOCKED: kicad-cli not found. Native ERC/DRC and export regeneration are BLOCKED; internal parsers still run."
     tools["kicad-cli"] = info
 
     # ngspice
     ngspice = resolve_tool_path(os.environ.get("PCB_SENTINEL_NGSPICE") or shutil.which("ngspice") or "")
     info = ToolInfo(name="ngspice")
     if ngspice and os.path.exists(ngspice):
-        ver = _run_version([ngspice, "--version"])
-        info.available = True
+        ver, err = _probe_version([ngspice, "--version"], "ngspice")
         info.path = ngspice
-        info.version = ver or "unknown"
+        if ver:
+            info.available = True
+            info.version = ver
+            info.state = "AVAILABLE"
+        else:
+            info.available = False
+            info.version = ""
+            info.state = "BLOCKED"
+            info.note = (f"BLOCKED: ngspice exists at {ngspice} but cannot run: {err}. "
+                         "SPICE simulation is BLOCKED; analytical estimates are labeled as estimates.")
     else:
-        info.note = "ngspice not found. SPICE simulation is BLOCKED; analytical estimates are labeled as estimates."
+        info.state = "BLOCKED"
+        info.note = "BLOCKED: ngspice not found. SPICE simulation is BLOCKED; analytical estimates are labeled as estimates."
     tools["ngspice"] = info
 
     return {k: v.to_dict() for k, v in tools.items()}
@@ -97,6 +138,10 @@ NATIVE_CHECKS_MIN_MAJOR = 8
 
 def native_checks_unsupported_reason(tool: dict) -> str:
     """Empty string if kicad-cli can run ERC/DRC; otherwise why not (the commands exist only in KiCad 8+)."""
+    if not tool:
+        return "kicad-cli is not available"
+    if tool.get("available") is False:
+        return tool.get("note") or "kicad-cli is not available"
     m = re.search(r"(\d+)\.(\d+)", (tool or {}).get("version", "") or "")
     if m and int(m.group(1)) < NATIVE_CHECKS_MIN_MAJOR:
         return (f"kicad-cli {m.group(1)}.{m.group(2)} has no `pcb drc` / `sch erc` commands "

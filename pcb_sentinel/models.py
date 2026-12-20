@@ -149,6 +149,7 @@ class ToolInfo:
     path: str = ""
     version: str = ""
     note: str = ""
+    state: str = "BLOCKED"  # AVAILABLE | BLOCKED (failed or missing version execution)
 
     def to_dict(self) -> dict:
         return asdict(self)
