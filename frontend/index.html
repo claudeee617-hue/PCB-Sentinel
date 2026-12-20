@@ -64,6 +64,7 @@
     </style>
   </head>
   <body>
+    <a class="skip-link" href="#app">Skip to main content</a>
     <div id="boot" role="status" aria-live="polite" aria-label="Loading PCB Sentinel">
       <div class="boot-inner">
         <svg class="boot-svg" viewBox="0 0 320 140" aria-hidden="true">
@@ -102,7 +103,7 @@
         <div class="boot-hint">LOCAL-FIRST &middot; FILES STAY ON THIS MACHINE</div>
       </div>
     </div>
-    <div id="app"></div>
+    <main id="app" role="main" tabindex="-1"></main>
     <noscript><p style="padding:24px">PCB Sentinel needs JavaScript enabled.</p></noscript>
     <script>window.__bootStart = performance.now();</script>
     <script type="module" src="/src/main.ts"></script>
