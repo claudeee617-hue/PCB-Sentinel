@@ -6,6 +6,7 @@ export interface BoardState {
   panY: number;
   layers: Record<string, boolean>;
   selectedFindingId: string;
+  selectedNet?: string;
 }
 
 const LAYER_COLORS: Record<string, string> = {
@@ -90,6 +91,7 @@ export function mountBoard(
     const s = baseScale * state.zoom;
     const selF = findings.find((f) => f.id === state.selectedFindingId);
     const hiNets = new Set<string>();
+    if (state.selectedNet) hiNets.add(state.selectedNet);
     if (selF && selF.refs) {
       for (const k of ["net", "net_a", "net_b"]) if (selF.refs[k] && !String(selF.refs[k]).startsWith("__nonet")) hiNets.add(selF.refs[k]);
       if (Array.isArray(selF.refs.nets)) selF.refs.nets.forEach((n: string) => hiNets.add(n));
