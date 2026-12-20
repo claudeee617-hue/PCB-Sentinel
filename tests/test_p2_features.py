@@ -115,6 +115,7 @@ def test_assistant_local_grounded_and_readonly(monkeypatch, jb):
 def test_assistant_cloud_needs_consent_key_and_filters_refs(monkeypatch, jb):
     jb = _fill(jb)
     monkeypatch.setenv("PCB_SENTINEL_ASSISTANT", "cloud")
+    monkeypatch.setenv("PCB_SENTINEL_BIND_HOST", "127.0.0.1")
     with pytest.raises(PermissionError):
         assistant.ask(jb, "q")                       # no consent
     monkeypatch.delenv("PCB_SENTINEL_ASSISTANT_API_KEY", raising=False)
@@ -264,3 +265,76 @@ def test_local_mode_is_free_on_any_host(monkeypatch, jb):
     monkeypatch.setenv("PCB_SENTINEL_ASSISTANT", "local")
     monkeypatch.setenv("PCB_SENTINEL_BIND_HOST", "0.0.0.0")
     assert assistant.ask(_fill(jb), "summary")["source"] == "local"
+
+
+# ---- spend guard (fail-closed)
+def _cloud_ready(monkeypatch):
+    monkeypatch.setenv("PCB_SENTINEL_ASSISTANT", "cloud")
+    monkeypatch.setenv("PCB_SENTINEL_ASSISTANT_API_KEY", "k")
+    monkeypatch.setenv("PCB_SENTINEL_ASSISTANT_MODEL", "m")
+    monkeypatch.delenv("PCB_SENTINEL_ASSISTANT_ALLOW_REMOTE_CLOUD", raising=False)
+    monkeypatch.delenv("PCB_SENTINEL_API_TOKEN", raising=False)
+    monkeypatch.setattr(assistant, "_CALLS", [])
+
+
+def _fake(url, headers, payload):
+    return {"content": [{"type": "text", "text": "ok"}]}
+
+
+def test_cloud_refused_when_bind_host_unknown(monkeypatch, jb):
+    _cloud_ready(monkeypatch)
+    monkeypatch.delenv("PCB_SENTINEL_BIND_HOST", raising=False)       # e.g. started via plain uvicorn --host 0.0.0.0
+    assert "address is unknown" in assistant.cloud_blocked_reason()
+    with pytest.raises(PermissionError):
+        assistant.ask(_fill(jb), "q", consent_cloud=True, transport=_fake)
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.5", "example.com"])
+def test_cloud_refused_on_shared_hosts(monkeypatch, jb, host):
+    _cloud_ready(monkeypatch)
+    monkeypatch.setenv("PCB_SENTINEL_BIND_HOST", host)
+    with pytest.raises(PermissionError):
+        assistant.ask(_fill(jb), "q", consent_cloud=True, transport=_fake)
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "[::1]"])
+def test_cloud_allowed_on_loopback(monkeypatch, jb, host):
+    _cloud_ready(monkeypatch)
+    monkeypatch.setenv("PCB_SENTINEL_BIND_HOST", host)
+    assert assistant.ask(_fill(jb), "q", consent_cloud=True, transport=_fake)["source"] == "cloud"
+
+
+def test_remote_cloud_override_needs_api_token(monkeypatch, jb):
+    _cloud_ready(monkeypatch)
+    monkeypatch.setenv("PCB_SENTINEL_BIND_HOST", "0.0.0.0")
+    monkeypatch.setenv("PCB_SENTINEL_ASSISTANT_ALLOW_REMOTE_CLOUD", "1")
+    with pytest.raises(PermissionError):                              # flag alone is not enough
+        assistant.ask(_fill(jb), "q", consent_cloud=True, transport=_fake)
+    monkeypatch.setenv("PCB_SENTINEL_API_TOKEN", "t" * 20)
+    assert assistant.ask(_fill(jb), "q", consent_cloud=True, transport=_fake)["source"] == "cloud"
+
+
+def test_hourly_cap_and_bad_cap_value(monkeypatch, jb):
+    _cloud_ready(monkeypatch)
+    monkeypatch.setenv("PCB_SENTINEL_BIND_HOST", "127.0.0.1")
+    monkeypatch.setenv("PCB_SENTINEL_ASSISTANT_MAX_CALLS_PER_HOUR", "2")
+    for _ in range(2):
+        assistant.ask(_fill(jb), "q", consent_cloud=True, transport=_fake)
+    with pytest.raises(PermissionError, match="hourly cap"):
+        assistant.ask(_fill(jb), "q", consent_cloud=True, transport=_fake)
+    monkeypatch.setenv("PCB_SENTINEL_ASSISTANT_MAX_CALLS_PER_HOUR", "lots")
+    assert assistant._hourly_limit() == 20                            # garbage value must not crash or disable the cap
+
+
+def test_question_and_context_are_bounded(monkeypatch, jb):
+    _cloud_ready(monkeypatch)
+    monkeypatch.setenv("PCB_SENTINEL_BIND_HOST", "127.0.0.1")
+    with pytest.raises(ValueError, match="too long"):
+        assistant.ask(_fill(jb), "x" * (assistant.MAX_QUESTION_CHARS + 1), consent_cloud=True, transport=_fake)
+    big = _fill(jb)
+    big["checks"].append({"check_id": "x", "name": "x", "state": "FAIL", "message": "m",
+                          "findings": [{"id": f"F-{i:08x}", "check_id": "x", "title": "t" * 500, "state": "FAIL", "severity": "ERROR",
+                                        "explanation": "e" * 3000} for i in range(60)]})
+    sent = {}
+    assistant.ask(big, "q", consent_cloud=True, transport=lambda u, h, p: sent.update(p) or {"content": []})
+    assert len(sent["messages"][0]["content"]) < assistant.MAX_CONTEXT_CHARS + 2000
