@@ -49,4 +49,3 @@ def test_source_comments_present():
     assert "https://jlcpcb.com/capabilities/pcb-capabilities" in text
     assert "https://www.pcbway.com/pcb_prototype/PCB_Manufacturing_tolerances.html" in text
     assert "retrieved 2026-12-20" in text
-PY
