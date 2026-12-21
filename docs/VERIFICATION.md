@@ -75,7 +75,7 @@ Each branch is separate from `origin/main` and is not merged by the agent:
 | `fix/kicad-tool-detection` | Full pytest `107 passed, 2 skipped`; real KiCad 9.0.3 test `2 passed, 1 skipped` (ngspice absent); local real KiCad ERC 61 / DRC 22 violations, 2 unconnected | Run `50643647307`: all 5 jobs success |
 | `p1/dfm-profile-provenance` | Full pytest `108 passed, 2 skipped` | Run `50644949257`: all 5 jobs success |
 | `p1/datasheet-pdf-extraction` | Full pytest `108 passed, 2 skipped`; `npm run build`; Playwright mobile real app upload/verify, no overflow/errors | Run `50648064085`: all 5 jobs success |
-| `p2/specialist-adapters` | Full pytest `111 passed, 2 skipped`; adapter e2e expectation updated | Initial run `50649588204` had Playwright job failure (stale expected `thermal=planned`); fixed in `15192a3`, rerun result must be checked in GitHub Actions |
+| `p2/specialist-adapters` | Full pytest `111 passed, 2 skipped`; adapter e2e expectation updated | Initial run `50649588204` had Playwright job failure (stale expected `thermal=planned`); fixed in `15192a3`; rerun `50651840440` on branch `p2/specialist-adapters` passed all 5 jobs |
 | `p2/ngspice-waveforms` | Full pytest `118 passed, 1 skipped` with extracted ngspice 42 (KiCad absent locally); all 5 topologies real-tested; real DemoBoard API run: 2 simulated circuits, 0 failures; browser Simulation view checked with real ngspice waveform, no errors/overflow | Run `50651308409`: all 5 jobs success |
 
 Local environment limitations: Docker daemon and root/sudo are not available in the
