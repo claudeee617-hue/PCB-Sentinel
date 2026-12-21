@@ -9,6 +9,8 @@ Version **1.4.0**.
 
 **New here? Read [`AGENTS.md`](AGENTS.md) first.** It tells any AI agent (or new chat) exactly what to run in a fresh sandbox.
 
+Documentation: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/API.md`](docs/API.md), [`docs/SECURITY.md`](docs/SECURITY.md), [`docs/INSTALL.md`](docs/INSTALL.md), [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and the [`docs/` index](docs/README.md).
+
 ## What is new in 1.3
 
 - **Dashboard "Aurora" redesign** (`frontend/`): branded PCB-trace boot loader, animated counters and coverage bars, KPI cards (checks run, errors, warnings, not verified, clean, gate), live-run scanner rings, animated toasts, slide-in nav icons, blueprint-grid PCB viewer with pulsing sonar markers and glowing highlighted nets, gradient waveform chart with glow, responsive layout, `prefers-reduced-motion` support. Built with the same vanilla TypeScript + Vite stack (no new runtime dependencies).
@@ -39,6 +41,9 @@ export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native E
 
 - Ubuntu 24.04 ships KiCad 7.0.11, which has **no** `pcb drc` / `sch erc` (added in KiCad 8). The adapter checks the version and reports KiCad 7 as `BLOCKED` with that reason.
 - ngspice simulates all extracted passive circuits (RC low/high-pass, RL low-pass, LC low-pass, DC divider) with generated decks; simulation failures and convergence errors are reported as `BLOCKED` with an analytical fallback and error details in the UI.
+
+
+- ngspice simulates extracted RC low-pass circuits; other passive circuits stay analytical estimates on this base branch (see feature branches for wider ngspice coverage).
 
 ## Run
 
