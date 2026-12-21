@@ -58,6 +58,21 @@ export async function uploadZip(file: File, onProgress?: (pct: number) => void):
   throw new Error(data.detail || `Upload failed (${res.status})`);
 }
 
+export async function uploadDatasheet(jid: string, file: File): Promise<any> {
+  const send = () => {
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    return fetch(`/api/jobs/${encodeURIComponent(jid)}/datasheets/extract`, {
+      method: "POST", body: fd, headers: authHeaders(),
+    });
+  };
+  let r = await send();
+  if (r.status === 401 && askToken()) r = await send();
+  const data = await r.json().catch(() => ({ detail: r.statusText }));
+  if (!r.ok) throw new Error(data.detail || r.statusText);
+  return data;
+}
+
 export function esc(s: any): string {
   return String(s ?? "")
     .replace(/&/g, "&amp;")

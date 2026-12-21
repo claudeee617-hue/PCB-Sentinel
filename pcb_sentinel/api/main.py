@@ -5,6 +5,7 @@ import asyncio
 import time
 import json
 import os
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -16,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Str
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import __version__
+from .. import __version__, datasheet as datasheet_mod
 from ..engine import adapters as adapters_mod
 from ..engine import assistant as assistant_mod
 from ..engine import bundle as bundle_mod
@@ -57,6 +58,9 @@ STREAMS = LeaseLimit("PCB_SENTINEL_MAX_STREAMS", 20, "PCB_SENTINEL_MAX_STREAMS_P
 
 
 TESTBENCH_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_TESTBENCHES_PER_HOUR", 120)
+
+
+DATASHEET_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_DATASHEET_UPLOADS_PER_HOUR", 60)
 MAX_DATA_BYTES = int(float(os.environ.get("PCB_SENTINEL_MAX_DATA_MB", "10240")) * 1024 * 1024)
 MAX_OPTIONS_BYTES = 64 * 1024
 
@@ -657,6 +661,82 @@ def ask_sentinel(jid: str, body: AskBody):
 def job_adapters(jid: str):
     job = _need_job(jid)
     return {"adapters": adapters_mod.adapter_registry(job.get("options", {}), job.get("toolchain", {}))}
+
+
+# ---------------------------------------------------------------- P1.6: secure datasheet PDF extraction
+def _datasheet_dir(jid: str) -> Path:
+    return _job_dir(jid) / "datasheets"
+
+
+def _datasheet_path(jid: str, did: str) -> Path | None:
+    if not re.fullmatch(r"DS-[A-Za-z0-9]{4,32}", did or ""):
+        return None
+    return _datasheet_dir(jid) / f"{did}.json"
+
+
+@app.post("/api/jobs/{jid}/datasheets/extract")
+async def datasheet_extract(jid: str, file: UploadFile = File(...)):
+    """Validate and parse an uploaded datasheet PDF locally. Raw bytes are discarded."""
+    job = _need_job(jid)
+    _rate_limited(DATASHEET_LIMIT, "datasheet extractions")
+    data = await file.read(datasheet_mod.MAX_PDF_BYTES + 1)
+    if len(data) > datasheet_mod.MAX_PDF_BYTES:
+        raise HTTPException(413, f"PDF is larger than the {datasheet_mod.MAX_PDF_BYTES // (1024 * 1024)} MB upload limit.")
+    bom = (job.get("ir_summary") or {}).get("bom") or []
+    try:
+        result = await run_in_threadpool(
+            datasheet_mod.extract_uploaded_pdf, file.filename or "", file.content_type or "", data, bom=bom)
+    except datasheet_mod.DatasheetRejected as e:
+        raise HTTPException(e.status_code, e.reason)
+    did = new_id("DS-")
+    result["id"] = did
+    result["job_id"] = jid
+    result["created_at"] = now_iso()
+    ddir = _datasheet_dir(jid)
+    ddir.mkdir(parents=True, exist_ok=True)
+    (ddir / f"{did}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return {"datasheet": result}
+
+
+@app.get("/api/jobs/{jid}/datasheets")
+def datasheet_list(jid: str):
+    _need_job(jid)
+    ddir = _datasheet_dir(jid)
+    out: list[dict] = []
+    if ddir.is_dir():
+        for p in sorted(ddir.glob("DS-*.json"), reverse=True):
+            try:
+                out.append(json.loads(p.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                continue
+    return {"datasheets": out}
+
+
+@app.get("/api/jobs/{jid}/datasheets/{did}")
+def datasheet_get(jid: str, did: str):
+    _need_job(jid)
+    p = _datasheet_path(jid, did)
+    if not p or not p.is_file():
+        raise HTTPException(404, "Datasheet extraction not found")
+    return {"datasheet": json.loads(p.read_text(encoding="utf-8"))}
+
+
+class DatasheetVerifyBody(BaseModel):
+    verified: bool = False
+    note: str = ""
+
+
+@app.post("/api/jobs/{jid}/datasheets/{did}/verify")
+def datasheet_verify(jid: str, did: str, body: DatasheetVerifyBody):
+    _need_job(jid)
+    p = _datasheet_path(jid, did)
+    if not p or not p.is_file():
+        raise HTTPException(404, "Datasheet extraction not found")
+    rec = json.loads(p.read_text(encoding="utf-8"))
+    rec["manual_verification"] = {"verified": bool(body.verified), "note": body.note.strip()[:1000], "at": now_iso()}
+    rec["verified"] = bool(body.verified)
+    p.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    return {"datasheet": rec}
 
 
 class RenameBody(BaseModel):

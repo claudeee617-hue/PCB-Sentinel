@@ -1,5 +1,6 @@
 import "./style.css";
 import { apiGet, apiPost, uploadZip, esc, pct, num, toast, getToken, installAuthedDownloads } from "./api";
+import { apiGet, apiPost, uploadZip, uploadDatasheet, esc, pct, num, toast, getToken } from "./api";
 import { mountBoard, findingXY } from "./boardView";
 import { drawWaveform, drawDrillMap } from "./charts";
 import { bindBoard3D } from "./viewer3d";
@@ -15,6 +16,7 @@ const ICON_PATHS: Record<string, string> = {
   board: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
   manufacturing: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   assembly: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  datasheets: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 12h6M9 16h4"/>',
   simulation: '<path d="M3 12c2 0 2-6 4-6s2 12 4 12 2-10 4-10 2 4 6 4"/>',
   reports: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
   nets: '<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 12h5l5-7M12 12l5 7"/>',
@@ -82,6 +84,8 @@ const S: any = {
   testbenchJob: "",
   testbenchSelected: "",
   testbenchLoading: false,
+  dsList: [],
+  dsBusy: false,
   boardCleanup: null,
 };
 
@@ -100,6 +104,7 @@ const VIEWS = [
   ["manufacturing", "Gerber & drill"],
   ["assembly", "BOM & placement"],
   ["bomassist", "BOM assistant"],
+  ["datasheets", "Datasheet PDF"],
   ["simulation", "Simulation"],
   ["testbench", "SPICE testbench"],
   ["compare", "Compare runs"],
@@ -108,7 +113,7 @@ const VIEWS = [
 ];
 
 function needsJob(v: string) {
-  return ["live", "results", "board", "nets", "viewer3d", "manufacturing", "assembly", "simulation", "reports", "compare", "bomassist", "testbench"].includes(v) || (v === "history" && !S.project);
+  return ["live", "results", "board", "nets", "viewer3d", "manufacturing", "assembly", "simulation", "reports", "compare", "bomassist", "testbench", "datasheets"].includes(v) || (v === "history" && !S.project);
 }
 
 function badge(state: string) {
@@ -172,9 +177,11 @@ async function loadJob(jid: string, goView = true) {
     S.ir = null;
     S.waveforms = null;
     S.testbenches = null; S.testbenchJob = ""; S.testbenchSelected = "";
+    S.dsList = [];
     if (S.job.status === "completed") {
       try { S.ir = (await apiGet(`/api/jobs/${jid}/ir`)).ir; } catch { /* ignore */ }
       try { S.waveforms = (await apiGet(`/api/jobs/${jid}/waveforms`)).waveforms; } catch { /* ignore */ }
+      try { S.dsList = (await apiGet(`/api/jobs/${jid}/datasheets`)).datasheets || []; } catch { /* ignore */ }
       if (goView) S.view = "results";
       else if (S.view === "live") S.view = "results";
     } else if (S.job.status === "running" || S.job.status === "queued") {
@@ -784,6 +791,48 @@ function testbenchView() {
   </div>`;
 }
 
+function datasheetsView() {
+  const list = S.dsList || [];
+  const cards = list.map((d: any) => {
+    const id = esc(d.id);
+    const ver = d.manual_verification;
+    const state = d.verified ? badge("PASS") : badge("WARNING");
+    const warnings = (d.warnings || []).map((w: string) => `<li>${esc(w)}</li>`).join("");
+    const matches = (d.bom_matches || []).map((m: any) => `<tr><td>${esc((m.refs || []).join(", "))}</td><td>${esc(m.value)}</td><td class="small">${esc(m.mpn || "missing")}</td><td>${m.matched ? badge("PASS") : badge("NOT_APPLICABLE")}</td><td>${m.source_page ? `p. ${esc(m.source_page)}` : "&mdash;"}</td><td class="small">${esc(m.reason)}</td></tr>`).join("");
+    const ratings = (d.ratings || []).map((r: any) => `<tr><td class="small">${esc(r.category)}</td><td>${esc(r.parameter)}</td><td class="mono">${esc(r.value)}</td><td>p. ${esc(r.source_page)}</td><td>${badge(r.confidence === "high" ? "PASS" : "WARNING")} <span class="small muted">${esc(r.confidence)}</span></td></tr>`).join("");
+    const mpns = (d.mpns || []).map((m: any) => `<li class="mono">${esc(m.value)} <span class="muted small">(p. ${esc(m.source_page)}, ${esc(m.confidence)})</span></li>`).join("");
+    const pins = (d.pinout || []).map((p: any) => `<li>${esc(p.description)} <span class="muted small">(p. ${esc(p.source_page)}, ${esc(p.confidence)})</span></li>`).join("");
+    const pkgs = (d.packages || []).map((p: any) => `<li class="mono">${esc(p.package)} <span class="muted small">(p. ${esc(p.source_page)})</span></li>`).join("");
+    return `<div class="card">
+      <div class="toolbar"><h2 style="margin:0">${esc(d.file?.name || "datasheet.pdf")}</h2>${state}<span class="small muted">${esc(d.id)} &middot; ${esc(d.file?.pages)} page(s) &middot; ${esc(d.file?.size_bytes)} bytes</span></div>
+      <div class="small muted" style="margin:6px 0">SHA-256: <span class="mono">${esc(d.file?.sha256)}</span> &middot; ${esc(d.parser)}</div>
+      <div class="small muted" style="margin-bottom:8px">${esc(d.security)}</div>
+      ${warnings ? `<details open><summary><b>Warnings (${(d.warnings || []).length})</b></summary><ul class="small" style="margin:6px 0 0 18px">${warnings}</ul></details>` : ""}
+      <h3>BOM matching</h3>
+      <div style="overflow-x:auto"><table><tr><th>Refs</th><th>Value</th><th>MPN</th><th>Match</th><th>Source page</th><th>Reason</th></tr>${matches || `<tr><td colspan="6" class="muted">No BOM lines in this job.</td></tr>`}</table></div>
+      <h3>Ratings and absolute maximums (candidate values)</h3>
+      <div style="overflow-x:auto"><table><tr><th>Category</th><th>Parameter</th><th>Value</th><th>Page</th><th>Confidence</th></tr>${ratings || `<tr><td colspan="5" class="muted">No ratings parsed. Check the PDF manually.</td></tr>`}</table></div>
+      <div class="grid2" style="margin-top:10px">
+        <div><h3>MPNs</h3>${mpns ? `<ul class="small" style="margin:4px 0 0 18px">${mpns}</ul>` : `<p class="muted small">No MPN parsed.</p>`}<h3>Packages</h3>${pkgs ? `<ul class="small" style="margin:4px 0 0 18px">${pkgs}</ul>` : `<p class="muted small">No package parsed.</p>`}</div>
+        <div><h3>Pinout</h3>${pins ? `<ul class="small" style="margin:4px 0 0 18px">${pins}</ul>` : `<p class="muted small">No pinout parsed.</p>`}</div>
+      </div>
+      <h3>Manual verification</h3>
+      <p class="small">${ver ? `Last set ${esc(ver.at)}: <b>${ver.verified ? "manually verified" : "not verified"}</b>${ver.note ? ` &mdash; ${esc(ver.note)}` : ""}` : "Extracted values are not verified. Check each value against its source page before design use."}</p>
+      <div class="toolbar"><input id="dsnote-${id}" maxlength="500" placeholder="Verification note (optional)" value="${esc(ver?.note || "")}" /><button class="primary small" data-ds-verify="${id}" data-ds-verified="1">Mark manually verified</button><button class="ghost small" data-ds-verify="${id}" data-ds-verified="0">Clear verification</button></div>
+    </div>`;
+  }).join("");
+  return `
+  <h1>Datasheet PDF extraction</h1>
+  <p class="sub">Secure local PDF parsing for this job. Uploaded files are untrusted: only passive text is read, active/embedded content is rejected, the raw file is not kept, and no external or AI service is called. Every value is a candidate that needs manual verification.</p>
+  <div class="card"><h2>Upload a datasheet PDF</h2>
+    <p class="small muted">Accepted: .pdf, application/pdf, %PDF- signature, max ${esc(datasheetLimitLabel)}. Encrypted PDFs and active content are refused.</p>
+    <div class="toolbar"><input type="file" id="dsfile" accept="application/pdf,.pdf" ${S.dsBusy ? "disabled" : ""} /><span class="small muted">${S.dsBusy ? "Parsing locally..." : "Extraction runs on this machine."}</span></div>
+  </div>
+  ${cards || `<div class="card"><p class="muted">No datasheets extracted for this job yet. Extract a PDF to see MPN matching, ratings, pinout and package candidates with source pages.</p></div>`}`;
+}
+
+const datasheetLimitLabel = "10 MB / 80 pages";
+
 function reportsView() {
   const job = S.job;
   if (!job) return `<h1>Reports</h1><p class="sub">No job loaded.</p>`;
@@ -827,6 +876,7 @@ function render() {
     case "manufacturing": mainHtml = manufacturingView(); break;
     case "assembly": mainHtml = assemblyView(); break;
     case "bomassist": mainHtml = bomAssistantView(); break;
+    case "datasheets": mainHtml = datasheetsView(); break;
     case "simulation": mainHtml = simulationView(); break;
     case "testbench": mainHtml = testbenchView(); break;
     case "reports": mainHtml = reportsView(); break;
@@ -864,6 +914,7 @@ function render() {
   if (S.view === "simulation") mountAdapters();
   if (S.view === "testbench") mountTestbench();
   mountAssistant();
+  if (S.view === "datasheets") bindDatasheets();
 }
 
 function renderLive() {
@@ -1159,6 +1210,30 @@ async function mountTestbench() {
     S.testbenchLoading = false;
   }
   if (S.view === "testbench") render();
+function bindDatasheets() {
+  const inp = $("#dsfile") as HTMLInputElement | null;
+  if (inp) inp.addEventListener("change", async () => {
+    const f = inp.files?.[0];
+    if (!f || !S.jobId) return;
+    S.dsBusy = true; render();
+    try {
+      const r = await uploadDatasheet(S.jobId, f);
+      S.dsList = [r.datasheet, ...(S.dsList || [])];
+      toast("Datasheet parsed locally; verify values manually");
+    } catch (e: any) { toast(e.message, true); }
+    finally { S.dsBusy = false; render(); }
+  });
+  $$("[data-ds-verify]").forEach((btn) => btn.addEventListener("click", async () => {
+    const id = (btn as HTMLElement).dataset.dsVerify!;
+    const verified = (btn as HTMLElement).dataset.dsVerified === "1";
+    const noteEl = document.getElementById(`dsnote-${id}`) as HTMLInputElement | null;
+    try {
+      const r = await apiPost(`/api/jobs/${S.jobId}/datasheets/${id}/verify`, { verified, note: noteEl?.value || "" });
+      S.dsList = (S.dsList || []).map((d: any) => d.id === id ? r.datasheet : d);
+      toast(verified ? "Marked manually verified" : "Verification cleared");
+      render();
+    } catch (e: any) { toast(e.message, true); }
+  }));
 }
 
 function drawSim() {
