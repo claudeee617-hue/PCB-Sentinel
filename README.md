@@ -51,7 +51,7 @@ cd frontend && npm run dev                                  # dev server on :300
 
 CLI exit codes: `0` completed, `2` gate HOLD, `3` error/rejected archive. Data dir defaults to `./data` (`PCB_SENTINEL_DATA`).
 
-Profiles: Quick, Standard, Deep, High-Speed, Manufacturing, Custom. Manufacturer profiles: `generic-2layer`, `generic-4layer`, `jlcpcb-2layer`.
+Profiles: Quick, Standard, Deep, High-Speed, Manufacturing, Custom. Manufacturer profiles: `generic-2layer`, `generic-4layer`, `jlcpcb-2layer`, `jlcpcb-4layer`, `pcbway-2layer`, `pcbway-4layer`. Each named profile has source URLs, a verification date and per-limit published/estimate provenance; see [`docs/manufacturer_profiles.md`](docs/manufacturer_profiles.md).
 Run options: `net_currents`, `copper_thickness_mm`, `stackup`, `target_impedance_ohm`, `high_speed_nets`, `diff_pairs`, `diff_pair_skew_tolerance_mm`, `supply_voltage_v`, `step_voltage_v`, `decoupling_radius_mm`, `mask_margin_mm`, `silk_pad_margin_mm`, `checks`.
 
 ## Docker

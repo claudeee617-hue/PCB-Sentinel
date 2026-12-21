@@ -1,4 +1,9 @@
-"""Verification profiles and manufacturer capability profiles."""
+"""Verification profiles and manufacturer DFM capability profiles.
+
+Each numeric limit in a manufacturer profile has an entry in ``limit_basis`` that says
+whether it is published by the fabricator or a conservative project estimate, with the
+source URL and quote/note. Do not change a value without updating its evidence.
+"""
 from __future__ import annotations
 
 PROFILES = {
@@ -47,46 +52,155 @@ PROFILES = {
     },
 }
 
+_VERIFIED = "2026-12-20"
+_JLC_URL = "https://jlcpcb.com/capabilities/pcb-capabilities"
+_PCBWAY_TOL_URL = "https://www.pcbway.com/pcb_prototype/PCB_Manufacturing_tolerances.html"
+_PCBWAY_4L_URL = "https://www.pcbway.com/pcb_prototype/4_Layer_pcb/100x100mm.html"
+_PCBWAY_RING_URL = "https://www.pcbway.com/pcb_prototype/Annular_rings.html"
+_PCBWAY_HOLE_URL = "https://www.pcbway.com/helpcenter/Engineering_Questions/The_spacing_from_one_hole_to_another_is_too_narrow.html"
+
+
+def _published(source: str, quote: str) -> dict:
+    return {"basis": "published", "source": source, "quote": quote}
+
+
+def _estimate(note: str) -> dict:
+    return {"basis": "conservative_estimate", "source": "", "note": note}
+
+
+def _generic_limit(value_note: str) -> dict:
+    return {"basis": "conservative_estimate", "source": "", "note": f"Internal default, not a fab publication: {value_note}"}
+
+
 MANUFACTURER_PROFILES = {
     "generic-2layer": {
-        "name": "Generic 2-layer fab", "version": "2026.1", "max_layers": 2,
+        "name": "Generic 2-layer fab", "version": "2026.1", "internal": True, "max_layers": 2,
+        "verified_on": _VERIFIED, "source_urls": [],
         "min_track": 0.15, "min_clearance": 0.15, "min_drill": 0.3, "min_annular": 0.13,
         "min_hole_to_hole": 0.25, "edge_clearance": 0.3, "min_silk_width": 0.15, "min_mask_sliver": 0.1,
+        "limit_basis": {
+            "min_track": _generic_limit("0.15 mm common prototype geometry"),
+            "min_clearance": _generic_limit("0.15 mm common prototype geometry"),
+            "min_drill": _generic_limit("0.30 mm common prototype drill"),
+            "min_annular": _generic_limit("0.13 mm common prototype ring"),
+            "min_hole_to_hole": _generic_limit("0.25 mm common prototype spacing"),
+            "edge_clearance": _generic_limit("0.30 mm common prototype copper pullback"),
+            "min_silk_width": _generic_limit("0.15 mm common legend width"),
+            "min_mask_sliver": _generic_limit("0.10 mm common mask dam target"),
+        },
+        "notes": ["Internal reference values only. Select a named manufacturer profile for source-backed limits."],
     },
     "generic-4layer": {
-        "name": "Generic 4-layer fab", "version": "2026.1", "max_layers": 4,
+        "name": "Generic 4-layer fab", "version": "2026.1", "internal": True, "max_layers": 4,
+        "verified_on": _VERIFIED, "source_urls": [],
         "min_track": 0.1, "min_clearance": 0.1, "min_drill": 0.2, "min_annular": 0.1,
         "min_hole_to_hole": 0.2, "edge_clearance": 0.25, "min_silk_width": 0.12, "min_mask_sliver": 0.08,
+        "limit_basis": {
+            "min_track": _generic_limit("0.10 mm common multilayer geometry"),
+            "min_clearance": _generic_limit("0.10 mm common multilayer geometry"),
+            "min_drill": _generic_limit("0.20 mm common multilayer drill"),
+            "min_annular": _generic_limit("0.10 mm common multilayer ring"),
+            "min_hole_to_hole": _generic_limit("0.20 mm common multilayer spacing"),
+            "edge_clearance": _generic_limit("0.25 mm common multilayer pullback"),
+            "min_silk_width": _generic_limit("0.12 mm common legend width"),
+            "min_mask_sliver": _generic_limit("0.08 mm common mask dam target"),
+        },
+        "notes": ["Internal reference values only. Select a named manufacturer profile for source-backed limits."],
     },
+    # JLCPCB 2-layer standard (1 oz outer copper), retrieved 2026-12-20.
     "jlcpcb-2layer": {
-        "name": "JLCPCB 2-layer standard", "version": "2026.1", "max_layers": 2,
-        "min_track": 0.127, "min_clearance": 0.127, "min_drill": 0.3, "min_annular": 0.13,
-        "min_hole_to_hole": 0.254, "edge_clearance": 0.3, "min_silk_width": 0.15, "min_mask_sliver": 0.1,
+        "name": "JLCPCB 2-layer standard (1 oz)", "version": "2026.1", "max_layers": 2,
+        "verified_on": _VERIFIED, "source_urls": [_JLC_URL],
+        "min_track": 0.1, "min_clearance": 0.1, "min_drill": 0.15, "min_annular": 0.18,
+        "min_hole_to_hole": 0.2, "min_pad_hole_to_hole": 0.45, "min_via_hole_to_hole": 0.2,
+        "edge_clearance": 0.2, "min_silk_width": 0.15, "min_mask_sliver": 0.1,
+        "limit_basis": {
+            "min_track": _published(_JLC_URL, "Min. track width and spacing (1 oz): 1- and 2-layer 0.10 / 0.10 mm (4 / 4 mil)."),
+            "min_clearance": _published(_JLC_URL, "Min. track width and spacing (1 oz): 1- and 2-layer 0.10 / 0.10 mm (4 / 4 mil)."),
+            "min_drill": _published(_JLC_URL, "Drill Diameter: 2-layer 0.15-6.3 mm. Min. via hole size/diameter: 0.15/0.25 mm (0.1/0.2 mm only for board thickness <=1 mm with ENIG/OSP)."),
+            "min_annular": _published(_JLC_URL, "PTH annular ring 2-layer 1 oz: recommended 0.25 mm or above; absolute minimum 0.18 mm."),
+            "min_hole_to_hole": _published(_JLC_URL, "Via Hole-to-Hole Spacing: 0.2 mm."),
+            "min_pad_hole_to_hole": _published(_JLC_URL, "Pad Hole-to-Hole Spacing: 0.45 mm."),
+            "min_via_hole_to_hole": _published(_JLC_URL, "Via Hole-to-Hole Spacing: 0.2 mm."),
+            "edge_clearance": _published(_JLC_URL, "Routed: copper clearance from routed board edges >=0.2 mm. V-cut edges require 0.4 mm."),
+            "min_silk_width": _published(_JLC_URL, "Legend minimum line width >=0.15 mm."),
+            "min_mask_sliver": _published(_JLC_URL, "Soldermask bridge 1 oz: minimum pad spacing 0.10 mm (green, red, yellow, blue, purple); 0.13 mm for black/white."),
+        },
+        "notes": [
+            "Published minimums. Designs near these limits can cost more or need review.",
+            "The profile uses the routed-edge pullback (0.2 mm); use 0.4 mm for V-cut edges.",
+            "The profile uses green/standard mask bridge (0.10 mm); black/white mask needs 0.13 mm.",
+        ],
     },
-    # Source: https://jlcpcb.com/capabilities/pcb-capabilities (retrieved 2026-12-20).
-    # Multilayer (4+ layer) standard process, 1 oz outer copper. Track/space 0.09 mm,
-    # via hole 0.25 mm, annular ring 0.15 mm, copper-to-edge 0.2 mm, silk 0.15 mm.
+    # JLCPCB multilayer standard (4-layer, 1 oz outer copper), retrieved 2026-12-20.
     "jlcpcb-4layer": {
-        "name": "JLCPCB 4-layer standard", "version": "2026.1", "max_layers": 4,
-        "min_track": 0.09, "min_clearance": 0.09, "min_drill": 0.25, "min_annular": 0.15,
-        "min_hole_to_hole": 0.25, "edge_clearance": 0.2, "min_silk_width": 0.15, "min_mask_sliver": 0.1,
+        "name": "JLCPCB 4-layer standard (1 oz)", "version": "2026.1", "max_layers": 4,
+        "verified_on": _VERIFIED, "source_urls": [_JLC_URL, "https://jlcpcb.com/features/4-layer-pcb"],
+        "min_track": 0.09, "min_clearance": 0.09, "min_drill": 0.15, "min_annular": 0.15,
+        "min_hole_to_hole": 0.2, "min_pad_hole_to_hole": 0.45, "min_via_hole_to_hole": 0.2,
+        "edge_clearance": 0.2, "min_silk_width": 0.15, "min_mask_sliver": 0.1,
+        "limit_basis": {
+            "min_track": _published(_JLC_URL, "Min. track width and spacing (1 oz): Multilayer 0.09 / 0.09 mm (3.5 / 3.5 mil)."),
+            "min_clearance": _published(_JLC_URL, "Min. track width and spacing (1 oz): Multilayer 0.09 / 0.09 mm (3.5 / 3.5 mil)."),
+            "min_drill": _published(_JLC_URL, "Drill Diameter: Multilayer 0.15-6.3 mm. Min. via hole size/diameter: 0.15/0.25 mm (0.1/0.2 mm only for board thickness <=1 mm with ENIG/OSP)."),
+            "min_annular": _published(_JLC_URL, "PTH annular ring Multilayer 1 oz: recommended 0.20 mm or above; absolute minimum 0.15 mm."),
+            "min_hole_to_hole": _published(_JLC_URL, "Via Hole-to-Hole Spacing: 0.2 mm."),
+            "min_pad_hole_to_hole": _published(_JLC_URL, "Pad Hole-to-Hole Spacing: 0.45 mm."),
+            "min_via_hole_to_hole": _published(_JLC_URL, "Via Hole-to-Hole Spacing: 0.2 mm."),
+            "edge_clearance": _published(_JLC_URL, "Routed: copper clearance from routed board edges >=0.2 mm. V-cut edges require 0.4 mm."),
+            "min_silk_width": _published(_JLC_URL, "Legend minimum line width >=0.15 mm."),
+            "min_mask_sliver": _published(_JLC_URL, "Soldermask bridge 1 oz: minimum pad spacing 0.10 mm (green, red, yellow, blue, purple); 0.13 mm for black/white."),
+        },
+        "notes": [
+            "Published minimums for 1 oz outer copper multilayer boards.",
+            "The profile uses the routed-edge pullback (0.2 mm); use 0.4 mm for V-cut edges.",
+            "0.09 mm track/space is the published minimum; 3 mil is accepted only in BGA fan-out areas.",
+        ],
     },
-    # Source: https://www.pcbway.com/pcb_prototype/PCB_Manufacturing_tolerances.html (retrieved 2026-12-20).
-    # Standard 2-layer process. Min trace/spacing 0.1 mm manufacturable (0.15 mm recommended),
-    # min drill 0.2 mm, annular ring 0.15 mm. Hole-to-hole and edge clearance are not
-    # published as single numbers on that page; conservative values are used here.
+    # PCBWay standard 2-layer process, tolerance page retrieved 2026-12-20.
     "pcbway-2layer": {
         "name": "PCBWay 2-layer standard", "version": "2026.1", "max_layers": 2,
+        "verified_on": _VERIFIED,
+        "source_urls": [_PCBWAY_TOL_URL, _PCBWAY_4L_URL, _PCBWAY_RING_URL, _PCBWAY_HOLE_URL],
         "min_track": 0.1, "min_clearance": 0.1, "min_drill": 0.2, "min_annular": 0.15,
         "min_hole_to_hole": 0.25, "edge_clearance": 0.3, "min_silk_width": 0.15, "min_mask_sliver": 0.1,
+        "limit_basis": {
+            "min_track": _published(_PCBWAY_TOL_URL, "Min Trace 0.1 mm/4 mil; strongly suggest above 6 mil (0.15 mm) to save cost."),
+            "min_clearance": _published(_PCBWAY_TOL_URL, "Min Spacing: min manufacturable spacing is 4 mil (0.1 mm), strongly suggest above 6 mil (0.15 mm)."),
+            "min_drill": _published(_PCBWAY_TOL_URL, "Drill Sizes (CNC) 0.2-6.3 mm; min drill size is 0.2 mm."),
+            "min_annular": _published(_PCBWAY_RING_URL, "Typically, the minimum width of the annular ring is 0.15 mm (6 mil)."),
+            "min_hole_to_hole": _estimate("The tolerance page gives no single cross-net hole-to-hole value. The help centre lists 0.3 mm for same-net PTH, 0.15 mm for vias and 0.2 mm for NPTH at 1 oz; 0.25 mm is used here as a conservative design target. Confirm tight hole arrays with PCBWay."),
+            "edge_clearance": _published(_PCBWAY_TOL_URL, "Table: Normal Width between profile and copper 0.3 mm (min 0.25 mm in the tolerance table)."),
+            "min_silk_width": _published(_PCBWAY_TOL_URL, "Minimum Character Width (Legend) 0.15 mm; minimum height 0.8 mm."),
+            "min_mask_sliver": _estimate("The public tolerance page does not state a solder-mask bridge minimum. 0.10 mm is used as a conservative project target; confirm with PCBWay for the chosen mask colour and copper weight."),
+        },
+        "notes": [
+            "Published minimums where stated; two values are clearly marked conservative estimates.",
+            "PCBWay recommends 0.15 mm trace/space for cost, while 0.10 mm is the published minimum.",
+            "Annular ring 0.15 mm applies to pads with a via in the middle; the tolerance table lists 0.2 mm PTH pad single-side width as a normal value.",
+        ],
     },
-    # Source: https://www.pcbway.com/pcb_prototype/4_Layer_pcb/150x100mm.html (retrieved 2026-12-20).
-    # Standard 4-layer process. Min trace/spacing 4 mil (0.1 mm), min hole 0.2 mm.
-    # Annular ring, hole-to-hole and edge clearance follow the PCBWay standard values above.
+    # PCBWay standard 4-layer process, product and tolerance pages retrieved 2026-12-20.
     "pcbway-4layer": {
         "name": "PCBWay 4-layer standard", "version": "2026.1", "max_layers": 4,
+        "verified_on": _VERIFIED,
+        "source_urls": [_PCBWAY_TOL_URL, _PCBWAY_4L_URL, _PCBWAY_RING_URL, _PCBWAY_HOLE_URL],
         "min_track": 0.1, "min_clearance": 0.1, "min_drill": 0.2, "min_annular": 0.15,
         "min_hole_to_hole": 0.25, "edge_clearance": 0.3, "min_silk_width": 0.15, "min_mask_sliver": 0.1,
+        "limit_basis": {
+            "min_track": _published(_PCBWAY_4L_URL, "4-layer order options: Min. Line Spacing & Min. Line Width: 4/4 mil (0.10 mm)."),
+            "min_clearance": _published(_PCBWAY_4L_URL, "4-layer order options: Min. Line Spacing & Min. Line Width: 4/4 mil (0.10 mm)."),
+            "min_drill": _published(_PCBWAY_4L_URL, "4-layer order options: Min hole size 0.2 mm / 0.25 mm / 0.3 mm and up."),
+            "min_annular": _published(_PCBWAY_RING_URL, "Typically, the minimum width of the annular ring is 0.15 mm (6 mil)."),
+            "min_hole_to_hole": _estimate("The tolerance page gives no single cross-net hole-to-hole value. The help centre lists 0.3 mm for same-net PTH, 0.15 mm for vias and 0.2 mm for NPTH at 1 oz; 0.25 mm is used here as a conservative design target. Confirm tight hole arrays with PCBWay."),
+            "edge_clearance": _published(_PCBWAY_TOL_URL, "Table: Normal Width between profile and copper 0.3 mm (min 0.25 mm in the tolerance table)."),
+            "min_silk_width": _published(_PCBWAY_TOL_URL, "Minimum Character Width (Legend) 0.15 mm; minimum height 0.8 mm."),
+            "min_mask_sliver": _estimate("The public tolerance page does not state a solder-mask bridge minimum. 0.10 mm is used as a conservative project target; confirm with PCBWay for the chosen mask colour and copper weight."),
+        },
+        "notes": [
+            "Published minimums where stated; hole-to-hole and mask sliver are conservative estimates.",
+            "Inner copper options are 1 oz / 1.5 oz (35 / 50 um) per the tolerance page.",
+        ],
     },
 }
 

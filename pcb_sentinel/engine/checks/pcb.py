@@ -545,13 +545,21 @@ class HoleSpacingCheck(Check):
                     holes.append({"x": p.x, "y": p.y, "d": p.drill, "kind": "pad", "label": f"{fp.ref}.{p.number}", "line": p.line, "net": p.net_name})
         if len(holes) < 2:
             return self.result(NOT_APPLICABLE, [], "Fewer than two holes on board")
-        req = ctx.manufacturer.get("min_hole_to_hole", 0.25)
+        base_req = ctx.manufacturer.get("min_hole_to_hole", 0.25)
+        pad_req = ctx.manufacturer.get("min_pad_hole_to_hole", base_req)
+        via_req = ctx.manufacturer.get("min_via_hole_to_hole", base_req)
         findings: list[Finding] = []
         total = 0
         for i in range(len(holes)):
             a = holes[i]
             for j in range(i + 1, len(holes)):
                 c = holes[j]
+                if a["kind"] == "pad" and c["kind"] == "pad":
+                    req = pad_req
+                elif a["kind"] == "via" and c["kind"] == "via":
+                    req = via_req
+                else:
+                    req = max(pad_req, via_req)  # mixed pair: use the stricter rule
                 dist = math.hypot(a["x"] - c["x"], a["y"] - c["y"])
                 gap = dist - (a["d"] + c["d"]) / 2.0
                 if gap < req - 1e-6:
@@ -569,7 +577,9 @@ class HoleSpacingCheck(Check):
                         repair_tier="B", confidence="high", artifact="pcb", source_file=b.file, source_line=a["line"] or c["line"]))
         state = aggregate_state(findings, PASS)
         return self.result(state, findings, f"{len(holes)} holes checked, {total} spacing issue(s)",
-                           {"holes_checked": len(holes), "violations": total}, units=len(holes), artifacts=["pcb"])
+                           {"holes_checked": len(holes), "violations": total,
+                            "min_hole_to_hole": base_req, "min_pad_hole_to_hole": pad_req,
+                            "min_via_hole_to_hole": via_req}, units=len(holes), artifacts=["pcb"])
 
 
 @register
