@@ -581,20 +581,17 @@ def assistant_status():
 
 class AskBody(BaseModel):
     question: str
-    consent_cloud: bool = False
 
 
 @app.post("/api/jobs/{jid}/assistant")
 def ask_sentinel(jid: str, body: AskBody):
     job = _need_job(jid)
     try:
-        return assistant_mod.ask(job, body.question, consent_cloud=body.consent_cloud)
+        return assistant_mod.ask(job, body.question)
     except PermissionError as e:
         raise HTTPException(403, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
-    except OSError as e:  # provider/network failure: report honestly, never fall back silently
-        raise HTTPException(502, f"assistant provider error: {e}")
 
 
 @app.get("/api/jobs/{jid}/adapters")
