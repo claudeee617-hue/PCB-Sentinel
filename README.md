@@ -35,6 +35,8 @@ bash scripts/setup_sandbox_tools.sh        # installs ngspice + isolated KiCad 9
 export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native ERC/DRC (KiCad 8+)
 ```
 
+`kicad-cli-9` uses chroot. As root it chroots directly; as a normal user it uses an unprivileged user+mount namespace (`unshare -Urm`). If the wrapper cannot run, `doctor` reports `state: BLOCKED`, `available: false`, and the real error; a missing or broken tool is never reported as available.
+
 - Ubuntu 24.04 ships KiCad 7.0.11, which has **no** `pcb drc` / `sch erc` (added in KiCad 8). The adapter checks the version and reports KiCad 7 as `BLOCKED` with that reason.
 - ngspice simulates extracted RC/RL/LC circuits; divider circuits stay analytical estimates.
 
