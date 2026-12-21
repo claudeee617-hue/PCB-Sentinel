@@ -206,3 +206,31 @@ def test_stream_releases_its_slot_when_finished(client, sample_zip, no_external_
     assert api_main.STREAMS.active() == 0
     assert client.get(f"/api/jobs/{jid}/stream?after=0").status_code == 200   # slot is free again
     assert api_main.STREAMS.active() == 0
+
+
+# ---------- response headers ----------
+
+def test_security_headers_on_api_static_and_refusals(client, monkeypatch):
+    ok = client.get("/api/health")
+    for name in ("Content-Security-Policy", "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Permissions-Policy"):
+        assert name in ok.headers, name
+    csp = ok.headers["Content-Security-Policy"]
+    assert "frame-ancestors 'none'" in csp and "object-src 'none'" in csp and "default-src 'self'" in csp
+    assert "'unsafe-inline'" not in csp.split("style-src")[0]          # scripts never get unsafe-inline
+    assert ok.headers["X-Frame-Options"] == "DENY" and ok.headers["X-Content-Type-Options"] == "nosniff"
+    refused = client.get("/api/projects", headers={"Host": "evil.example.com"})
+    assert refused.status_code == 403 and "Content-Security-Policy" in refused.headers
+    monkeypatch.setenv(security.ENV_TOKEN, TOKEN)
+    assert "X-Frame-Options" in client.get("/api/projects").headers   # 401 responses too
+
+
+def test_inline_script_is_allowed_by_hash_only():
+    html = ('<html><head><script>window.__bootStart = performance.now();</script>'
+            '<script type="module" src="/assets/app.js"></script></head></html>')
+    csp = security.build_security_headers(html)["Content-Security-Policy"]
+    script_src = [p for p in csp.split("; ") if p.startswith("script-src")][0]
+    assert script_src.count("'sha256-") == 1                              # only the inline block, not the src= one
+    assert "unsafe-inline" not in script_src and "unsafe-eval" not in script_src
+    import base64, hashlib
+    digest = base64.b64encode(hashlib.sha256(b"window.__bootStart = performance.now();").digest()).decode()
+    assert f"'sha256-{digest}'" in script_src

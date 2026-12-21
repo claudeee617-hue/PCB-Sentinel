@@ -17,9 +17,12 @@ Rules implemented here:
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import hmac
 import ipaddress
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -204,3 +207,40 @@ class LeaseLimit:
         with self._lock:
             self._reap(time.monotonic())
             return len(self._leases)
+
+
+# ---------- browser hardening headers ----------
+
+_INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script>", re.S | re.I)
+
+
+def build_security_headers(index_html: str | None = None) -> dict[str, str]:
+    """Headers added to every response.
+
+    The dashboard is same-origin only (no CDN, fonts or analytics), so the policy allows nothing else.
+    The few inline <script> blocks of the built index.html are allowed by hash instead of 'unsafe-inline'.
+    """
+    hashes = []
+    for m in _INLINE_SCRIPT.finditer(index_html or ""):
+        digest = base64.b64encode(hashlib.sha256(m.group(1).encode("utf-8")).digest()).decode()
+        hashes.append(f"'sha256-{digest}'")
+    csp = "; ".join([
+        "default-src 'self'",
+        "script-src " + " ".join(["'self'"] + hashes),
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob:",
+        "font-src 'self' data:",
+        "connect-src 'self'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ])
+    return {
+        "Content-Security-Policy": csp,
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+        "Cross-Origin-Opener-Policy": "same-origin",
+    }
