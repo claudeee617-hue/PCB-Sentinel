@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import shutil
 import tempfile
 
 from ...ir import (
@@ -151,48 +152,129 @@ def _detect_circuits(passives):
     return circuits
 
 
-def _ngspice_rc_lowpass(tool_path: str, circuit: dict, vin: float):
-    """Run a real ngspice transient test. Returns (ok, waveform, log)."""
-    r = circuit["R"]["value"]
-    c = circuit["C"]["value"]
-    tau = r * c
-    tstop = max(5 * tau, 1e-6)
-    tstep = tstop / 200.0
+_FORBIDDEN_SPICE_RE = re.compile(r"(?im)^\s*\.(control|include|lib|inc)\b")
+_ABORT_MARKERS = ("timestep too small", "singular matrix", "doanalyses", "gmin stepping failed",
+                  "source stepping failed", "simulation(s) aborted", "convergence")
+
+
+def _safe_num(v: float) -> str:
+    v = float(v)
+    if not math.isfinite(v) or v < 0:
+        raise ValueError("SPICE value must be finite and non-negative")
+    return f"{v:.12g}"
+
+
+def build_passive_netlist(circuit: dict, vin: float = 5.0, step_v: float = 1.0) -> str:
+    """Generate a passive testbench deck. Never includes uploaded .lib/.cir or .control."""
+    cid = re.sub(r"[^A-Za-z0-9_.-]", "_", str(circuit.get("id", "circuit")))[:60]
+    kind = circuit.get("type")
+    head = f"* PCB Sentinel generated passive testbench: {cid}\n"
+    if kind in ("rc_lowpass", "rc_highpass"):
+        r = float(circuit["R"]["value"]); c = float(circuit["C"]["value"])
+        if not (math.isfinite(r) and r > 0 and math.isfinite(c) and c > 0):
+            return ""
+        tau = r * c
+        tstop = max(5.0 * tau, 1e-6); tstep = tstop / 200.0
+        src = f"V1 in 0 PULSE(0 {_safe_num(step_v)} 0 1n 1n {_safe_num(tstop)} {_safe_num(2 * tstop)})\n"
+        if kind == "rc_lowpass":
+            body = f"R1 in out {_safe_num(r)}\nC1 out 0 {_safe_num(c)}\n"
+        else:
+            body = f"C1 in out {_safe_num(c)}\nR1 out 0 {_safe_num(r)}\n"
+        deck = head + src + body + f".tran {_safe_num(tstep)} {_safe_num(tstop)} 0 {_safe_num(tstep)}\n.print tran v(in) v(out)\n.end\n"
+    elif kind == "rl_lowpass":
+        r = float(circuit["R"]["value"]); l = float(circuit["L"]["value"])
+        if not (math.isfinite(r) and r > 0 and math.isfinite(l) and l > 0):
+            return ""
+        tau = l / r
+        tstop = max(5.0 * tau, 1e-6); tstep = tstop / 200.0
+        deck = (head +
+                f"V1 in 0 PULSE(0 {_safe_num(step_v)} 0 1n 1n {_safe_num(tstop)} {_safe_num(2 * tstop)})\n" +
+                f"R1 in out {_safe_num(r)}\nL1 out 0 {_safe_num(l)}\n" +
+                f".tran {_safe_num(tstep)} {_safe_num(tstop)} 0 {_safe_num(tstep)}\n.print tran v(in) v(out)\n.end\n")
+    elif kind == "lc_lowpass":
+        l = float(circuit["L"]["value"]); c = float(circuit["C"]["value"])
+        if not (math.isfinite(l) and l > 0 and math.isfinite(c) and c > 0):
+            return ""
+        f0 = 1.0 / (2.0 * math.pi * math.sqrt(l * c))
+        tstop = max(5.0 / max(f0, 1e-9), 1e-6); tstep = tstop / 200.0
+        deck = (head +
+                f"V1 in 0 PULSE(0 {_safe_num(step_v)} 0 1n 1n {_safe_num(tstop)} {_safe_num(2 * tstop)})\n" +
+                f"L1 in out {_safe_num(l)}\nC1 out 0 {_safe_num(c)}\n" +
+                f".tran {_safe_num(tstep)} {_safe_num(tstop)} 0 {_safe_num(tstep)}\n.print tran v(in) v(out)\n.end\n")
+    elif kind == "divider":
+        r1 = float(circuit["R1"]["value"]); r2 = float(circuit["R2"]["value"])
+        if not (math.isfinite(r1) and r1 > 0 and math.isfinite(r2) and r2 > 0 and math.isfinite(float(vin))):
+            return ""
+        deck = (head +
+                f"V1 in 0 DC {_safe_num(vin)}\nR1 in out {_safe_num(r1)}\nR2 out 0 {_safe_num(r2)}\n.op\n.end\n")
+    else:
+        return ""
+    if _FORBIDDEN_SPICE_RE.search(deck):
+        return ""
+    return deck
+
+
+def _failure_kind(text: str) -> str:
+    low = text.lower()
+    return "convergence" if any(m in low for m in _ABORT_MARKERS) else "failed"
+
+
+def _ngspice_circuit(tool_path: str, circuit: dict, vin: float = 5.0, step_v: float = 1.0, timeout: float = 60.0):
+    """Run a generated passive deck with ngspice. Returns (ok, waveform, log, failure_kind)."""
+    netlist = build_passive_netlist(circuit, vin=vin, step_v=step_v)
+    if not netlist:
+        return False, None, "generated netlist rejected by safety validation", "rejected"
     tmp = tempfile.mkdtemp(prefix="pcb_sentinel_spice_")
-    cir = os.path.join(tmp, "tb.cir")
-    waves = os.path.join(tmp, "waves.txt")
-    netlist = (
-        "* PCB Sentinel generated RC low-pass testbench\n"
-        f"V1 in 0 PULSE(0 {vin} 0 1n 1n {tstop} {2 * tstop})\n"
-        f"R1 in out {r:.12g}\n"
-        f"C1 out 0 {c:.12g}\n"
-        f".tran {tstep:.12g} {tstop:.12g} 0 {tstep:.12g}\n"
-        ".control\nrun\n"
-        f"wrdata {waves} v(in) v(out)\n"
-        ".endc\n.end\n"
-    )
-    with open(cir, "w", encoding="utf-8") as f:
-        f.write(netlist)
-    rc, so, se = run_tool([tool_path, "-b", "-o", os.path.join(tmp, "ngspice.log"), cir], timeout=60)
-    if rc != 0 or not os.path.exists(waves):
-        return False, None, (se or so)[:500]
-    times, vin_vals, vout_vals = [], [], []
     try:
-        with open(waves, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                parts = line.split()
-                if len(parts) >= 4:
-                    try:
-                        times.append(float(parts[0]))
-                        vin_vals.append(float(parts[1]))
-                        vout_vals.append(float(parts[3]))
-                    except ValueError:
-                        continue
-    except OSError as e:
-        return False, None, str(e)
-    if not times:
-        return False, None, "ngspice produced no waveform data"
-    return True, {"time": times, "signals": {"v(in)": vin_vals, "v(out)": vout_vals}}, ""
+        cir = os.path.join(tmp, "tb.cir")
+        log_path = os.path.join(tmp, "ngspice.log")
+        with open(cir, "w", encoding="utf-8") as f:
+            f.write(netlist)
+        rc, so, se = run_tool([tool_path, "-b", "-o", log_path, cir], timeout=timeout)
+        log = ""
+        if os.path.exists(log_path):
+            try:
+                log = open(log_path, encoding="utf-8", errors="replace").read()
+            except OSError:
+                log = ""
+        combined = "\n".join(x for x in (log, so, se) if x)
+        low = combined.lower()
+        aborted = any(m in low for m in _ABORT_MARKERS)
+        if rc != 0 or aborted or not log:
+            kind = _failure_kind(combined) if (aborted or rc != 0) else "failed"
+            if not combined.strip():
+                combined = f"ngspice exited with code {rc} and no output"
+            return False, None, combined[-1200:], kind
+        if circuit.get("type") == "divider":
+            m = re.search(r"(?m)^\s*out\s+([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*$", log)
+            if not m:
+                return False, None, "ngspice operating point produced no v(out) value: " + log[-500:], "failed"
+            vout = float(m.group(1))
+            return True, {"time": [0.0, 1.0], "signals": {"v(in)": [vin, vin], "v(out)": [vout, vout]}}, log[-400:], ""
+        times, vin_vals, vout_vals = [], [], []
+        in_table = False
+        for line in log.splitlines():
+            if re.match(r"\s*Index\s+time\b", line):
+                in_table = True
+                continue
+            if not in_table:
+                continue
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            try:
+                int(parts[0])
+                t = float(parts[1]); vi = float(parts[2]); vo = float(parts[3])
+            except ValueError:
+                continue
+            times.append(t); vin_vals.append(vi); vout_vals.append(vo)
+            if len(times) >= 5000:
+                break
+        if not times:
+            return False, None, "ngspice produced no waveform data: " + log[-500:], "failed"
+        return True, {"time": times, "signals": {"v(in)": vin_vals, "v(out)": vout_vals}}, log[-400:], ""
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _analytical_rc_lowpass(circuit: dict, vin: float):
@@ -235,6 +317,12 @@ class SimulationCheck(Check):
         simulated = 0
         estimated = 0
         ng_failed = False
+        ng_failures: list[dict] = []
+        try:
+            timeout = float(ctx.options.get("spice_timeout_s", 60))
+        except (TypeError, ValueError):
+            timeout = 60.0
+        timeout = min(max(timeout, 1.0), 120.0)
 
         for c in circuits:
             cid = c["id"]
@@ -243,26 +331,12 @@ class SimulationCheck(Check):
                 tau = r["value"] * cap["value"]
                 fc = 1.0 / (2 * math.pi * tau)
                 metrics = {"tau_s": tau, "fc_hz": fc, "R_ohm": r["value"], "C_f": cap["value"]}
-                wf = None
-                source = ANALYTICALLY_ESTIMATED
-                if ng_ok:
-                    ok, wf, log = _ngspice_rc_lowpass(ng["path"], c, step_v)
-                    if ok:
-                        source = SIMULATED
-                        simulated += 1
-                    else:
-                        ng_failed = True
-                        findings.append(finding(
-                            self.id, f"ngspice simulation failed for {cid}", state=BLOCKED, severity=WARNING,
-                            category="simulation", explanation=f"ngspice exited with an error: {log}",
-                            why_it_matters="The SPICE result is unavailable; the analytical estimate is still shown.",
-                            refs={"circuit": cid}, evidence=log, confidence="high"))
-                if wf is None:
-                    wf = _analytical_rc_lowpass(c, step_v)
-                    estimated += 1
+                wf = _analytical_rc_lowpass(c, step_v)
+                estimated += 1
                 waveforms[cid] = {
                     "title": f"RC low-pass {r['ref']}={r['raw']}, {cap['ref']}={cap['raw']} ({c['input']} -> {c['output']})",
-                    "source": source, "evidence_type": source, "time": wf["time"], "signals": wf["signals"],
+                    "source": ANALYTICALLY_ESTIMATED, "evidence_type": ANALYTICALLY_ESTIMATED,
+                    "time": wf["time"], "signals": wf["signals"],
                     "metrics": metrics, "assumptions": [f"Step input {step_v} V, source impedance 0 ohm, ideal R and C."],
                 }
                 findings.append(finding(
@@ -272,8 +346,8 @@ class SimulationCheck(Check):
                     why_it_matters="This shows the predicted filter behaviour and settling time.",
                     refs={"circuit": cid, "nets": [c["input"], c["output"]], "refs": [r["ref"], cap["ref"]]},
                     observed=round(fc, 2), unit="Hz",
-                    evidence=("ngspice transient simulation" if source == SIMULATED else "analytical first-order RC step response (ngspice not installed)"),
-                    evidence_type=source, confidence="high" if source == SIMULATED else "medium"))
+                    evidence="analytical first-order RC step response",
+                    evidence_type=ANALYTICALLY_ESTIMATED, confidence="medium"))
             elif c["type"] == "rc_highpass":
                 cap, r = c["C"], c["R"]
                 tau = r["value"] * cap["value"]
@@ -359,6 +433,40 @@ class SimulationCheck(Check):
                     observed=round(vout, 4), expected=round(vin, 4), unit="V",
                     evidence="analytical resistive divider (unloaded)", evidence_type=ANALYTICALLY_ESTIMATED,
                     confidence="high"))
+        # Real ngspice run for every detected passive circuit when available.
+        if ng_ok:
+            for c in circuits:
+                cid = c["id"]
+                ok, wf, log, kind = _ngspice_circuit(ng["path"], c, vin=vin, step_v=step_v, timeout=timeout)
+                w = waveforms.get(cid)
+                if ok and wf and w is not None:
+                    simulated += 1
+                    estimated = max(0, estimated - 1)
+                    w["time"] = wf["time"]
+                    w["signals"] = wf["signals"]
+                    w["source"] = SIMULATED
+                    w["evidence_type"] = SIMULATED
+                    w["assumptions"] = ["Generated passive testbench, ideal R/C/L values from schematic, no PCB parasitics."]
+                    if c["type"] == "divider":
+                        w["metrics"]["vout_v"] = wf["signals"]["v(out)"][0]
+                    f = next((f for f in reversed(findings) if f.refs.get("circuit") == cid), None)
+                    if f is not None:
+                        f.evidence = "ngspice operating point simulation" if c["type"] == "divider" else "ngspice transient simulation"
+                        f.evidence_type = SIMULATED
+                        f.confidence = "high"
+                        if c["type"] == "divider":
+                            f.observed = round(wf["signals"]["v(out)"][0], 4)
+                else:
+                    ng_failed = True
+                    ng_failures.append({"circuit": cid, "kind": kind, "message": log[:500]})
+                    if w is not None:
+                        w["simulation_error"] = {"kind": kind, "message": log[:500]}
+                    findings.append(finding(
+                        self.id, f"ngspice {kind} failure for {cid}", state=BLOCKED, severity=WARNING,
+                        category="simulation",
+                        explanation=f"ngspice could not complete the generated testbench ({kind}). The analytical estimate is shown instead.",
+                        why_it_matters="The SPICE result is unavailable; do not treat the analytical estimate as a simulation result.",
+                        refs={"circuit": cid}, evidence=log[:500], confidence="high"))
         # model coverage for active components
         active = [s for s in sch.symbols if not s.is_power and s.ref.upper().startswith(("U", "Q", "D", "T", "M", "IC"))]
         model_text = "\n".join(ctx.project.spice_models.values())
@@ -400,8 +508,14 @@ class SimulationCheck(Check):
             "model_coverage": round(active_with_model / len(active), 3) if active else None,
             "simulation_coverage": round(simulated / len(circuits), 3) if circuits else 0.0,
             "ngspice_available": ng_ok,
+            "ngspice_failures": len(ng_failures),
+            "ngspice_failure_kinds": sorted({x["kind"] for x in ng_failures}),
+            "ngspice_failure_details": ng_failures,
+            "spice_timeout_s": timeout,
         }
         msg = f"{len(circuits)} circuit(s): {simulated} simulated with ngspice, {estimated} analytically estimated"
+        if ng_failures:
+            msg += f"; {len(ng_failures)} ngspice failure(s) ({', '.join(sorted({x['kind'] for x in ng_failures}))})"
         if not ng_ok and circuits:
             msg += "; ngspice missing (SPICE BLOCKED)"
         return self.result(state, findings, msg, metrics, units=max(1, eligible), artifacts=["schematic"])

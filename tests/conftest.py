@@ -30,12 +30,19 @@ def fake_ngspice(tmp_path, monkeypatch) -> Path:
     script.write_text(
         "#!/bin/sh\n"
         "if [ \"$1\" = \"--version\" ]; then echo 'ngspice-40'; exit 0; fi\n"
-        "CIR=\"\"\n"
-        "for a in \"$@\"; do\n"
-        "  case \"$a\" in *.cir) CIR=\"$a\" ;; esac\n"
+        "LOG=\"\"\n"
+        "while [ $# -gt 0 ]; do\n"
+        "  case \"$1\" in -o) shift; LOG=\"$1\" ;; esac\n"
+        "  shift\n"
         "done\n"
-        "W=$(sed -n 's/^wrdata \\([^ ]*\\).*/\\1/p' \"$CIR\")\n"
-        "awk 'BEGIN { for (i=0;i<=20;i++) { t=i*0.0005; printf \"%.6f 1.0 %.6f %.6f\\n\", t, t, 1-exp(-t/0.0001) } }' > \"$W\"\n"
+        "{\n"
+        "  echo 'Node Voltage'\n"
+        "  echo '---- -------'\n"
+        "  echo 'out 1.598639e+00'\n"
+        "  echo 'in 5.000000e+00'\n"
+        "  echo 'Index   time            v(in)           v(out)'\n"
+        "  awk 'BEGIN { for (i=0;i<=20;i++) { t=i*0.0005; printf \"%d\\t%.6e\\t1.0\\t%.6f\\n\", i, t, 1-exp(-t/0.0001) } }'\n"
+        "} > \"$LOG\"\n"
         "exit 0\n",
         encoding="utf-8",
     )
