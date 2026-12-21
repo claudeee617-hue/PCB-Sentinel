@@ -28,6 +28,8 @@ from ..engine.orchestrator import (
     STAGES, build_ir_summary, run_job,
 )
 from ..engine.profiles import MANUFACTURER_PROFILES, PROFILES, DEFAULT_MANUFACTURER
+from ..engine import insights as insights_mod
+from .. import profiles_store
 from ..intake import (
     ArchiveRejected, build_manifest, discover_candidates, extract_zip_safe, inspect_zip, sha256_file,
 )
@@ -149,7 +151,7 @@ def queue_status():
 def profiles():
     return {
         "profiles": {k: {"description": v["description"], "checks": v["checks"]} for k, v in PROFILES.items()},
-        "manufacturers": MANUFACTURER_PROFILES,
+        "manufacturers": profiles_store.all_profiles(DATA_DIR),
         "default_manufacturer": DEFAULT_MANUFACTURER,
         "checks": [{"id": c.id, "name": c.name, "category": c.category, "description": c.description,
                     "critical": c.critical, "profiles": list(c.profiles)} for c in REGISTRY.values()],
@@ -688,6 +690,74 @@ def support_bundle(pid: str, body: SupportBody):
         raise HTTPException(400, str(e))
     return FileResponse(out, media_type="application/zip", filename=f"pcb-sentinel-{pid}-support.zip")
 
+
+
+
+# ---------------------------------------------------------------- F16/F26/F27/F29/F49/F50: local insights
+@app.get("/api/manufacturer-profiles")
+def list_manufacturer_profiles():
+    return {"manufacturers": profiles_store.all_profiles(DATA_DIR)}
+
+
+class ManufacturerProfileBody(BaseModel):
+    name: str
+    profile: dict = {}
+
+
+@app.post("/api/manufacturer-profiles")
+def save_manufacturer_profile(body: ManufacturerProfileBody):
+    try:
+        manufacturers = profiles_store.upsert(DATA_DIR, body.name, body.profile)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"manufacturers": manufacturers}
+
+
+@app.delete("/api/manufacturer-profiles/{name}")
+def delete_manufacturer_profile(name: str):
+    try:
+        manufacturers = profiles_store.delete(DATA_DIR, name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"manufacturers": manufacturers}
+
+
+@app.get("/api/jobs/{jid}/search")
+def job_search(jid: str, q: str = ""):
+    """F26: deterministic local search over findings and IR objects."""
+    job = _need_job(jid)
+    return {"query": q, "results": insights_mod.search_project(job, q)}
+
+
+@app.get("/api/jobs/{jid}/review")
+def job_review(jid: str):
+    """F27: structured evidence-grounded design review (facts, inferences, suggestions)."""
+    return {"review": insights_mod.design_review(_need_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/documentation")
+def job_documentation(jid: str, format: str = Query("md")):
+    """F29: generated Markdown/JSON design + verification document."""
+    job = _need_job(jid)
+    project = STORE.get_project(job.get("project_id", "")) or {}
+    md = insights_mod.generate_documentation(job, project)
+    if format == "json":
+        return JSONResponse({"format": "markdown", "markdown": md})
+    return PlainTextResponse(md, media_type="text/markdown; charset=utf-8")
+
+
+@app.get("/api/jobs/{jid}/benchmark")
+def job_benchmark(jid: str):
+    """F49: transparent coverage/quality metrics with formulas."""
+    return {"benchmark": insights_mod.benchmark(_need_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/passport")
+def job_passport(jid: str):
+    """F50: revision-oriented digital engineering passport."""
+    job = _need_job(jid)
+    project = STORE.get_project(job.get("project_id", "")) or {}
+    return {"passport": insights_mod.digital_passport(job, project, job.get("toolchain") or detect_toolchain())}
 
 # Serve the built dashboard if present
 _DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
