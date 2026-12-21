@@ -33,7 +33,7 @@ from ..intake import (
 )
 from ..models import Job, new_id, now_iso
 from ..parsers import load_project
-from ..security import HourlyLimit, check_request, dir_size_bytes
+from ..security import HourlyLimit, build_security_headers, check_request, dir_size_bytes
 from ..store import Store, job_from_dict
 from ..tools import detect_toolchain
 
@@ -83,14 +83,35 @@ app.add_middleware(
 )
 
 
+_HEADERS_CACHE: tuple[int, dict[str, str]] | None = None
+
+
+def _security_headers() -> dict[str, str]:
+    """Hardening headers; recomputed when the built index.html changes (its inline script hashes go into the CSP)."""
+    global _HEADERS_CACHE
+    index = _DIST / "index.html"
+    try:
+        stamp = index.stat().st_mtime_ns
+    except OSError:
+        stamp = -1
+    if _HEADERS_CACHE is None or _HEADERS_CACHE[0] != stamp:
+        html = index.read_text(encoding="utf-8", errors="replace") if stamp != -1 else None
+        _HEADERS_CACHE = (stamp, build_security_headers(html))
+    return _HEADERS_CACHE[1]
+
+
 @app.middleware("http")
 async def network_guard(request: Request, call_next):
     refusal = check_request(request.method, request.url.path, request.headers, _allowed_origins())
     if refusal:
         status, detail = refusal
-        headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
-        return JSONResponse(status_code=status, content={"detail": detail}, headers=headers)
-    return await call_next(request)
+        headers = {"WWW-Authenticate": "Bearer"} if status == 401 else {}
+        response = JSONResponse(status_code=status, content={"detail": detail}, headers=headers)
+    else:
+        response = await call_next(request)
+    for name, value in _security_headers().items():
+        response.headers.setdefault(name, value)
+    return response
 
 
 def _project_dir(pid: str) -> Path:
