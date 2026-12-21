@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import threading
+import zipfile
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
@@ -22,6 +23,7 @@ from ..engine import bundle as bundle_mod
 from ..engine import compare as compare_mod
 from ..engine import projects_admin as admin_mod
 from ..engine import repair as repair_mod
+from ..engine import toolkit as toolkit_mod
 from ..engine import reports as reports_mod
 from ..engine.checks import REGISTRY
 from ..engine.orchestrator import (
@@ -688,6 +690,253 @@ def support_bundle(pid: str, body: SupportBody):
         raise HTTPException(400, str(e))
     return FileResponse(out, media_type="application/zip", filename=f"pcb-sentinel-{pid}-support.zip")
 
+
+
+
+# ---------------------------------------------------------------- design advisors, reviews, local stores, release prep
+def _tool_job(jid: str) -> dict:
+    return _need_job(jid)
+
+
+@app.get("/api/jobs/{jid}/routing-advisor")
+def routing_advisor(jid: str, trace_width_mm: float = Query(0.25)):
+    return {"routing_advisor": toolkit_mod.routing_advisor(_tool_job(jid), {"trace_width_mm": trace_width_mm})}
+
+
+@app.get("/api/jobs/{jid}/trace-optimizer")
+def trace_optimizer(jid: str):
+    return {"trace_optimizer": toolkit_mod.trace_optimizer(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/unrouted-recovery")
+def unrouted_recovery(jid: str):
+    return {"unrouted_recovery": toolkit_mod.unrouted_recovery(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/gerber-compare")
+def gerber_compare(jid: str):
+    return {"gerber_compare": toolkit_mod.gerber_compare(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/drill-intelligence")
+def drill_intelligence(jid: str):
+    return {"drill_intelligence": toolkit_mod.drill_intelligence(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/assembly-feasibility")
+def assembly_feasibility(jid: str):
+    return {"assembly_feasibility": toolkit_mod.assembly_feasibility(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/component-risk")
+def component_risk(jid: str):
+    return {"component_risk": toolkit_mod.component_risk(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/mcu-pin-conflicts")
+def mcu_pin_conflicts(jid: str):
+    return {"mcu_pin_conflicts": toolkit_mod.mcu_pin_conflicts(_tool_job(jid))}
+
+
+class FirmwareBody(BaseModel):
+    firmware: dict | None = None
+
+
+@app.post("/api/jobs/{jid}/firmware")
+def firmware_integration(jid: str, body: FirmwareBody):
+    return {"firmware": toolkit_mod.firmware_integration(_tool_job(jid), body.firmware)}
+
+
+class FirmwareTraceBody(BaseModel):
+    pinmap: dict | None = None
+
+
+@app.post("/api/jobs/{jid}/firmware-trace")
+def firmware_trace(jid: str, body: FirmwareTraceBody):
+    return {"firmware_trace": toolkit_mod.hardware_firmware_trace(_tool_job(jid), body.pinmap)}
+
+
+@app.get("/api/jobs/{jid}/stack")
+def layer_stack(jid: str):
+    return {"stack": toolkit_mod.layer_stack(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/models3d")
+def component_3d(jid: str):
+    return {"models3d": toolkit_mod.component_3d(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/exploded")
+def exploded_assembly(jid: str):
+    return {"exploded": toolkit_mod.exploded_assembly(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/signal-animation")
+def signal_animation(jid: str, net: str = Query("")):
+    return {"signal_animation": toolkit_mod.signal_animation(_tool_job(jid), net)}
+
+
+@app.get("/api/projects/{pid}/timeline")
+def project_timeline(pid: str):
+    try:
+        admin_mod.safe_id(pid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not STORE.get_project(pid):
+        raise HTTPException(404, "Project not found")
+    return {"timeline": toolkit_mod.revision_timeline(STORE.list_jobs(pid))}
+
+
+class ReviewBody(BaseModel):
+    author: str
+    verdict: str
+    comment: str = ""
+
+
+@app.get("/api/jobs/{jid}/reviews")
+def list_reviews(jid: str):
+    _need_job(jid)
+    return {"reviews": toolkit_mod.reviews_list(DATA_DIR, jid)}
+
+
+@app.post("/api/jobs/{jid}/reviews")
+def add_review(jid: str, body: ReviewBody):
+    _need_job(jid)
+    try:
+        return {"reviews": toolkit_mod.review_add(DATA_DIR, jid, body.author, body.verdict, body.comment)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class AssignmentBody(BaseModel):
+    finding_id: str
+    assignee: str
+    status: str = "open"
+    note: str = ""
+
+
+@app.get("/api/jobs/{jid}/assignments")
+def list_assignments(jid: str):
+    _need_job(jid)
+    return {"assignments": toolkit_mod.assignments_list(DATA_DIR, jid)}
+
+
+@app.post("/api/jobs/{jid}/assignments")
+def set_assignment(jid: str, body: AssignmentBody):
+    _need_job(jid)
+    try:
+        return {"assignments": toolkit_mod.assignment_set(DATA_DIR, jid, body.finding_id, body.assignee, body.status, body.note)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/jobs/{jid}/audit")
+def job_audit(jid: str):
+    _need_job(jid)
+    return {"audit": toolkit_mod.audit_list(DATA_DIR, jid)}
+
+
+class LifecycleBody(BaseModel):
+    mpn: str
+    status: str
+    source: str
+    revision: str = ""
+    note: str = ""
+
+
+@app.get("/api/lifecycle")
+def lifecycle_list():
+    return toolkit_mod.lifecycle_list(DATA_DIR)
+
+
+@app.post("/api/lifecycle")
+def lifecycle_set(body: LifecycleBody):
+    try:
+        return toolkit_mod.lifecycle_set(DATA_DIR, body.mpn, body.status, body.source, body.revision, body.note)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class AlternativesBody(BaseModel):
+    target: dict | None = None
+    candidates: list[dict] | None = None
+
+
+@app.post("/api/alternatives")
+def alternatives_compare(body: AlternativesBody):
+    return {"alternatives": toolkit_mod.alternatives(body.target, body.candidates)}
+
+
+@app.get("/api/jobs/{jid}/quote-prep")
+def quote_prep(jid: str):
+    return {"quote_prep": toolkit_mod.quote_prep(_tool_job(jid))}
+
+
+class VoiceBody(BaseModel):
+    text: str
+
+
+@app.post("/api/jobs/{jid}/voice")
+def voice_command(jid: str, body: VoiceBody):
+    try:
+        return {"voice": toolkit_mod.voice_command(_tool_job(jid), body.text)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/jobs/{jid}/release-package")
+def release_package(jid: str):
+    """F46: one-click evidence/release package with reports, passport, benchmark, docs and review notes."""
+    job = _tool_job(jid)
+    project = STORE.get_project(job.get("project_id", "")) or {}
+    outdir = DATA_DIR / "releases"
+    outdir.mkdir(parents=True, exist_ok=True)
+    out = outdir / f"{jid}-release.zip"
+    report_dir = DATA_DIR / "jobs" / jid / "report"
+    # Build the package with the real local data; do not include uploaded source files or secrets.
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("release_info.json", json.dumps({
+            "product": "PCB Sentinel", "version": __version__, "job_id": jid, "project_id": job.get("project_id", ""),
+            "gate": job.get("gate", ""), "gate_reason": job.get("gate_reason", ""), "created_at": now_iso(),
+            "contents": ["report files", "documentation.md", "passport.json", "benchmark.json", "reviews.json", "audit.json", "hashes.json"],
+            "note": "Local evidence package. No uploaded source files or secrets are included.",
+        }, indent=2))
+        if report_dir.exists():
+            for f in sorted(report_dir.iterdir()):
+                if f.is_file():
+                    z.write(f, f"report/{f.name}")
+        checks = job.get("checks") or []
+        findings = [f for c in checks for f in (c.get("findings") or [])]
+        md = [f"# PCB Sentinel release evidence - {project.get('name') or job.get('project_id', '')}", "",
+              f"- Job: {jid}", f"- Profile: {job.get('profile', '')}", f"- Gate: {job.get('gate', '')}",
+              f"- Gate reason: {job.get('gate_reason', '')}", "", "## Checks", "", "| Check | State | Findings |", "| --- | --- | --- |"]
+        md += [f"| {c.get('check_id', '')} | {c.get('state', '')} | {len(c.get('findings') or [])} |" for c in checks]
+        md += ["", "## Findings", ""] + [f"- {f.get('id', '')}: {f.get('severity', '')} {f.get('state', '')} - {f.get('title', '')}" for f in findings[:300]]
+        md += ["", "## Limitations", "", "- Software verification does not guarantee first-time physical operation.",
+               "- Missing tools or models remain BLOCKED / NOT_TESTED.", "- Estimates are analytical, not physical measurements."]
+        z.writestr("documentation.md", "\n".join(md) + "\n")
+        z.writestr("passport.json", json.dumps({
+            "product": "PCB Sentinel", "version": __version__,
+            "project": {"id": project.get("id", job.get("project_id", "")), "name": project.get("name", ""), "zip_sha256": project.get("zip_sha256", "")},
+            "revision": {"job_id": jid, "profile": job.get("profile", ""), "created_at": job.get("created_at"), "finished_at": job.get("finished_at"),
+                         "input_hashes": job.get("input_hashes", {}), "report_hashes": job.get("report_hashes", {})},
+            "manufacturer_profile": (job.get("options") or {}).get("manufacturer", ""),
+            "results": {"gate": job.get("gate", ""), "gate_reason": job.get("gate_reason", ""), "coverage": job.get("coverage", {}),
+                        "checks": [{"check_id": c.get("check_id"), "state": c.get("state"), "findings": len(c.get("findings") or [])} for c in checks]},
+            "limitations": ["Software verification does not guarantee first-time physical operation.",
+                            "Missing tools or models remain BLOCKED or NOT_TESTED."],
+        }, indent=2))
+        total_checks = len(checks) or 1
+        ran = sum(1 for c in checks if c.get("state") in ("PASS", "FAIL", "WARNING"))
+        z.writestr("benchmark.json", json.dumps({
+            "metrics": {"checks_selected": len(checks), "checks_ran": ran, "rule_coverage": round(ran / total_checks, 4),
+                        "findings_total": len(findings),
+                        "findings_with_evidence": sum(1 for f in findings if f.get("evidence") or f.get("source_file"))},
+            "note": "Coverage ratios and counts, not a probability that the board works."}, indent=2))
+        z.writestr("reviews.json", json.dumps(toolkit_mod.reviews_list(DATA_DIR, jid), indent=2))
+        z.writestr("audit.json", json.dumps(toolkit_mod.audit_list(DATA_DIR, jid), indent=2))
+        z.writestr("hashes.json", json.dumps({"input_hashes": job.get("input_hashes", {}), "report_hashes": job.get("report_hashes", {})}, indent=2))
+    return FileResponse(out, media_type="application/zip", filename=f"pcb-sentinel-{jid}-release.zip")
 
 # Serve the built dashboard if present
 _DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
