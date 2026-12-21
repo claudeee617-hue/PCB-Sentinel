@@ -2,6 +2,7 @@ import "./style.css";
 import { apiGet, apiPost, uploadZip, esc, pct, num, toast, getToken, installAuthedDownloads } from "./api";
 import { mountBoard, findingXY } from "./boardView";
 import { drawWaveform, drawDrillMap } from "./charts";
+import { bindBoard3D } from "./viewer3d";
 import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapters, mountAssistant, P2_NAV_ICONS } from "./p2";
 
 installAuthedDownloads();
@@ -17,6 +18,7 @@ const ICON_PATHS: Record<string, string> = {
   simulation: '<path d="M3 12c2 0 2-6 4-6s2 12 4 12 2-10 4-10 2 4 6 4"/>',
   reports: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
   nets: '<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 12h5l5-7M12 12l5 7"/>',
+  viewer3d: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/><path d="M12 13v10"/>',
 };
 const LOGO = `<svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#818cf8"/></linearGradient></defs><path d="M13 6v-3M20 6v-3M27 6v-3M13 37v-3M20 37v-3M27 37v-3M6 13h-3M6 20h-3M6 27h-3M37 13h-3M37 20h-3M37 27h-3" stroke="url(#lg)" stroke-width="1.8" stroke-linecap="round"/><rect x="6.5" y="6.5" width="27" height="27" rx="8" stroke="url(#lg)" stroke-width="2" fill="rgba(34,211,238,.08)"/><rect class="m-chip" x="13" y="13" width="14" height="14" rx="3.5" fill="url(#lg)"/><circle cx="20" cy="20" r="2.4" fill="#06121e"/></svg>`;
 Object.assign(ICON_PATHS, P2_NAV_ICONS);
@@ -71,6 +73,8 @@ const S: any = {
   board: { zoom: 1, panX: 0, panY: 0, layers: {}, selectedFindingId: "", selectedNet: "" },
   nets: { selected: "" },
   simCircuit: "",
+  view3d: { yaw: -0.65, pitch: 0.55, zoom: 1 },
+  view3dCleanup: null,
   boardCleanup: null,
 };
 
@@ -85,6 +89,7 @@ const VIEWS = [
   ["results", "Results & repair"],
   ["board", "PCB viewer"],
   ["nets", "Net explorer"],
+  ["viewer3d", "3D viewer"],
   ["manufacturing", "Gerber & drill"],
   ["assembly", "BOM & placement"],
   ["simulation", "Simulation"],
@@ -94,7 +99,7 @@ const VIEWS = [
 ];
 
 function needsJob(v: string) {
-  return ["live", "results", "board", "nets", "manufacturing", "assembly", "simulation", "reports", "compare"].includes(v) || (v === "history" && !S.project);
+  return ["live", "results", "board", "nets", "viewer3d", "manufacturing", "assembly", "simulation", "reports", "compare"].includes(v) || (v === "history" && !S.project);
 }
 
 function badge(state: string) {
@@ -618,6 +623,20 @@ function netExplorerView() {
   </div>`;
 }
 
+function viewer3DView() {
+  const ir = S.ir;
+  if (!ir || !ir.board) return `<h1>3D viewer</h1><p class="sub">No board geometry available. Run verification first.</p>`;
+  const b = ir.board;
+  const models = (b.footprints || []).reduce((n: number, f: any) => n + (f.models || []).filter((m: any) => m.bbox).length, 0);
+  return `
+  <h1>3D viewer &middot; ${esc(b.file)}</h1>
+  <p class="sub">Drag to rotate, scroll to zoom. The view draws the board box and parsed 3D model bounding boxes. It is an approximation, not exact STEP/WRL geometry.</p>
+  <div class="card">
+    <div class="toolbar"><button class="ghost small" id="reset3d">Reset view</button><span class="muted small">${models} model bounding box(es) &middot; board thickness ${num(b.thickness, 2)} mm</span></div>
+    <canvas id="viewer3dc"></canvas>
+  </div>`;
+}
+
 function manufacturingView() {
   const ir = S.ir;
   if (!ir) return `<h1>Gerber & drill</h1><p class="sub">No manufacturing data.</p>`;
@@ -718,6 +737,7 @@ function reportsView() {
 
 function render() {
   if (S.boardCleanup) { S.boardCleanup(); S.boardCleanup = null; }
+  if (S.view3dCleanup && S.view !== "viewer3d") { S.view3dCleanup(); S.view3dCleanup = null; }
   let mainHtml = "";
   switch (view()) {
     case "import": mainHtml = importView(); break;
@@ -726,6 +746,7 @@ function render() {
     case "results": mainHtml = resultsView(); break;
     case "board": mainHtml = boardView(); break;
     case "nets": mainHtml = netExplorerView(); break;
+    case "viewer3d": mainHtml = viewer3DView(); break;
     case "manufacturing": mainHtml = manufacturingView(); break;
     case "assembly": mainHtml = assemblyView(); break;
     case "simulation": mainHtml = simulationView(); break;
@@ -759,6 +780,7 @@ function render() {
   runAnimations($("#main") || document);
   if (S.view === "simulation") drawSim();
   if (S.view === "board") mountBoardActive();
+  if (S.view === "viewer3d") mount3DActive();
   if (S.view === "manufacturing") drawDrills();
   if (S.view === "simulation") mountAdapters();
   mountAssistant();
@@ -999,6 +1021,19 @@ function confirmModal(message: string): Promise<boolean> {
   });
 }
 
+function mount3DActive() {
+  if (S.view3dCleanup) { S.view3dCleanup(); S.view3dCleanup = null; }
+  const canvas = $("#viewer3dc") as HTMLCanvasElement | null;
+  if (!canvas || !S.ir?.board) return;
+  S.view3dCleanup = bindBoard3D(canvas, S.ir, S.view3d);
+  const reset = $("#reset3d");
+  if (reset) reset.addEventListener("click", () => {
+    S.view3d = { yaw: -0.65, pitch: 0.55, zoom: 1 };
+    if (S.view3dCleanup) S.view3dCleanup();
+    mount3DActive();
+  });
+}
+
 function mountBoardActive() {
   const canvas = $("#boardcanvas") as HTMLCanvasElement | null;
   if (!canvas || !S.ir?.board) return;
@@ -1058,6 +1093,7 @@ async function boot() {
 window.addEventListener("resize", () => {
   if (S.view === "simulation") drawSim();
   if (S.view === "board") mountBoardActive();
+  if (S.view === "viewer3d") mount3DActive();
   if (S.view === "manufacturing") drawDrills();
 });
 

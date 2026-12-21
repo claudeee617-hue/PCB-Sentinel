@@ -524,3 +524,6 @@ canvas { display: block; background: #060b14; border: 1px solid var(--border); b
 .net-detail h3 { margin-top: 18px; }
 .net-sections { display: grid; gap: 2px; }
 @media (max-width: 860px) { .net-layout { grid-template-columns: 1fr; } }
+/* 3D viewer (P1.3) */
+#viewer3dc { display: block; width: 100%; border-radius: 12px; border: 1px solid var(--border); cursor: grab; }
+#viewer3dc:active { cursor: grabbing; }

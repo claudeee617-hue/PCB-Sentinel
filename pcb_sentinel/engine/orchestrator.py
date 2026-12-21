@@ -9,6 +9,7 @@ from ..models import (
     FAIL, WARNING, BLOCKED, NOT_RUN, UNSUPPORTED, INCONCLUSIVE, now_iso,
 )
 from ..parsers import ProjectContext, load_project
+from ..parsers.models3d import model_world_bbox
 from ..tools import detect_toolchain
 from .checks import REGISTRY, CheckContext
 from .profiles import PROFILES, MANUFACTURER_PROFILES, DEFAULT_MANUFACTURER
@@ -178,7 +179,9 @@ def build_ir_summary(ctx: ProjectContext, waveforms: dict | None = None) -> dict
                      for fp in b.footprints for p in fp.pads],
             "footprints": [{"ref": fp.ref, "value": fp.value, "fp_name": fp.fp_name, "x": fp.x, "y": fp.y,
                             "rot": fp.rot, "layer": fp.layer, "side": fp.side, "courtyard": list(fp.courtyard) if fp.courtyard else None,
-                            "models": [{"path": m.path, "resolved": m.resolved, "exists": m.exists} for m in fp.models]}
+                            "models": [{"path": m.path, "resolved": m.resolved, "exists": m.exists,
+                                        "bbox": list(model_world_bbox(fp, m)) if model_world_bbox(fp, m) else None}
+                                       for m in fp.models]}
                            for fp in b.footprints],
             "zones": [{"net": z.net_name, "layers": z.layers, "filled": {k: v for k, v in z.filled.items()}, "keepout": z.keepout} for z in b.zones],
             "nets": sorted({n for n in b.nets.values() if n}),
