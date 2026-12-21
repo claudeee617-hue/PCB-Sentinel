@@ -3,6 +3,7 @@ import { apiGet, apiPost, uploadZip, esc, pct, num, toast, getToken } from "./ap
 import { mountBoard, findingXY } from "./boardView";
 import { drawWaveform, drawDrillMap } from "./charts";
 import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapters, mountAssistant, P2_NAV_ICONS } from "./p2";
+import { initPanel, panelView, bindPanel } from "./panel";
 
 const ICON_PATHS: Record<string, string> = {
   import: '<path d="M12 16V5"/><path d="m7 10 5-5 5 5"/><path d="M4 19h16"/>',
@@ -11,6 +12,7 @@ const ICON_PATHS: Record<string, string> = {
   results: '<path d="M12 3 5 6v6c0 4 3 6.5 7 9 4-2.5 7-5 7-9V6z"/><path d="m9 12 2 2 4-4"/>',
   board: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
   manufacturing: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M3 12h18"/>',
   assembly: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   simulation: '<path d="M3 12c2 0 2-6 4-6s2 12 4 12 2-10 4-10 2 4 6 4"/>',
   reports: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
@@ -81,6 +83,7 @@ const VIEWS = [
   ["results", "Results & repair"],
   ["board", "PCB viewer"],
   ["manufacturing", "Gerber & drill"],
+  ["panel", "Panelization"],
   ["assembly", "BOM & placement"],
   ["simulation", "Simulation"],
   ["compare", "Compare runs"],
@@ -89,7 +92,7 @@ const VIEWS = [
 ];
 
 function needsJob(v: string) {
-  return ["live", "results", "board", "manufacturing", "assembly", "simulation", "reports", "compare"].includes(v) || (v === "history" && !S.project);
+  return ["live", "results", "board", "manufacturing", "panel", "assembly", "simulation", "reports", "compare"].includes(v) || (v === "history" && !S.project);
 }
 
 function badge(state: string) {
@@ -657,6 +660,7 @@ function render() {
     case "results": mainHtml = resultsView(); break;
     case "board": mainHtml = boardView(); break;
     case "manufacturing": mainHtml = manufacturingView(); break;
+    case "panel": mainHtml = panelView(); break;
     case "assembly": mainHtml = assemblyView(); break;
     case "simulation": mainHtml = simulationView(); break;
     case "reports": mainHtml = reportsView(); break;
@@ -685,6 +689,7 @@ function render() {
     <div class="main" id="mainwrap">${topbar}<div class="content view-enter" id="main">${mainHtml}</div></div>`;
   bind();
   if (S.view === "compare") bindCompare();
+  if (S.view === "panel") bindPanel();
   if (S.view === "history") bindHistory();
   runAnimations($("#main") || document);
   if (S.view === "simulation") drawSim();
@@ -987,4 +992,5 @@ initP2({
   openJob: (jid: string) => loadJob(jid, true),
   openProject, refreshProjects, confirmModal,
 });
+initPanel({ S, render });
 boot();
