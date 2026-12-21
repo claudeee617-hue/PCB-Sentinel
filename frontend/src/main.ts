@@ -1,8 +1,10 @@
 import "./style.css";
-import { apiGet, apiPost, uploadZip, esc, pct, num, toast, getToken } from "./api";
+import { apiGet, apiPost, uploadZip, esc, pct, num, toast, getToken, installAuthedDownloads } from "./api";
 import { mountBoard, findingXY } from "./boardView";
 import { drawWaveform, drawDrillMap } from "./charts";
 import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapters, mountAssistant, P2_NAV_ICONS } from "./p2";
+
+installAuthedDownloads();
 
 const ICON_PATHS: Record<string, string> = {
   import: '<path d="M12 16V5"/><path d="m7 10 5-5 5 5"/><path d="M4 19h16"/>',

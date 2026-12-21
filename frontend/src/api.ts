@@ -109,7 +109,7 @@ export function toast(msg: string, isErr = false) {
 }
 
 export async function apiDelete(path: string): Promise<any> {
-  const r = await fetch(path, { method: "DELETE" });
+  const r = await authedFetch(path, { method: "DELETE" });
   const data = await r.json().catch(() => ({ detail: r.statusText }));
   if (!r.ok) throw new Error(data.detail || r.statusText);
   return data;
@@ -117,9 +117,28 @@ export async function apiDelete(path: string): Promise<any> {
 
 /** POST JSON and save the binary response (e.g. a ZIP) through a temporary link. */
 export async function apiPostDownload(path: string, body: any, filename: string): Promise<void> {
-  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  const r = await authedFetch(path, { method: "POST", body: JSON.stringify(body ?? {}) }, { "Content-Type": "application/json" });
   if (!r.ok) throw new Error((await r.json().catch(() => ({ detail: r.statusText }))).detail || r.statusText);
   saveBlob(await r.blob(), filename);
+}
+
+/**
+ * Plain <a href="/api/..."> links cannot send an Authorization header. When a token is in use, fetch the
+ * file with the header and save it instead of letting the browser navigate (reports then download, not open in a tab).
+ */
+export function installAuthedDownloads(): void {
+  document.addEventListener("click", async (ev) => {
+    if (!getToken()) return;
+    const a = (ev.target as Element | null)?.closest?.("a[href^='/api/']") as HTMLAnchorElement | null;
+    if (!a) return;
+    ev.preventDefault();
+    try {
+      const r = await authedFetch(a.getAttribute("href") || "");
+      if (!r.ok) throw new Error((await r.json().catch(() => ({ detail: r.statusText }))).detail || r.statusText);
+      const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(r.headers.get("content-disposition") || "");
+      saveBlob(await r.blob(), a.getAttribute("download") || (m ? decodeURIComponent(m[1]) : "download"));
+    } catch (e: any) { toast(e.message || "Download failed", true); }
+  });
 }
 
 export function saveBlob(blob: Blob, filename: string): void {
