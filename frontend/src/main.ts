@@ -190,8 +190,9 @@ function startStream(jid: string) {
       refreshProjects();
     }
   };
-  if (getToken()) {
-    // EventSource cannot send an Authorization header, so poll the events endpoint instead.
+  // Poll the events endpoint. Used when EventSource cannot be used: it cannot send an Authorization
+  // header (token mode), and the server may refuse a stream with 429 when too many are open.
+  const poll = () => {
     let stopped = false;
     let last = 0;
     const timer = window.setInterval(async () => {
@@ -206,8 +207,8 @@ function startStream(jid: string) {
       } catch { /* transient; retry on next tick */ }
     }, 600);
     S.stream = { close: () => { stopped = true; window.clearInterval(timer); } };
-    return;
-  }
+  };
+  if (getToken()) { poll(); return; }
   const es = new EventSource(`/api/jobs/${jid}/stream?after=0`);
   S.stream = es;
   es.onmessage = (ev) => {
@@ -216,8 +217,8 @@ function startStream(jid: string) {
     onData(data, () => es.close());
   };
   es.onerror = () => {
-    // fall back to polling once
-    if (es.readyState === EventSource.CLOSED) return;
+    // A refused stream (429, 404) leaves the EventSource CLOSED for good: switch to polling once.
+    if (es.readyState === EventSource.CLOSED && S.stream === es) { es.close(); poll(); }
   };
 }
 

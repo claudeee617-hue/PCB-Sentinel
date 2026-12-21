@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import json
 import os
 import shutil
@@ -33,7 +34,7 @@ from ..intake import (
 )
 from ..models import Job, new_id, now_iso
 from ..parsers import load_project
-from ..security import HourlyLimit, check_request, dir_size_bytes
+from ..security import HourlyLimit, LeaseLimit, check_request, dir_size_bytes
 from ..store import Store, job_from_dict
 from ..tools import detect_toolchain
 
@@ -50,6 +51,8 @@ QUEUED_LOCK = threading.Lock()
 
 IMPORT_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_IMPORTS_PER_HOUR", 60)
 JOB_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_JOBS_PER_HOUR", 120)
+STREAM_MAX_SECONDS = 900.0  # hard lifetime of one event stream; the dashboard reconnects or polls
+STREAMS = LeaseLimit("PCB_SENTINEL_MAX_STREAMS", 20, "PCB_SENTINEL_MAX_STREAMS_PER_JOB", 4, ttl_s=STREAM_MAX_SECONDS + 30)
 MAX_DATA_BYTES = int(float(os.environ.get("PCB_SENTINEL_MAX_DATA_MB", "10240")) * 1024 * 1024)
 MAX_OPTIONS_BYTES = 64 * 1024
 
@@ -374,26 +377,34 @@ def job_events(jid: str, after: int = 0):
 async def job_stream(jid: str, after: int = 0):
     if not STORE.get_job(jid):
         raise HTTPException(404, "Job not found")
+    lease = STREAMS.acquire(jid)
+    if lease is None:
+        raise HTTPException(status_code=429, detail="Too many open event streams; poll /api/jobs/{id}/events instead.",
+                            headers={"Retry-After": "5"})
 
     async def gen():
-        last = after
-        idle = 0
-        while True:
-            events = STORE.get_events(jid, last)
-            for ev in events:
-                last = ev["seq"]
-                yield f"data: {json.dumps(ev, default=str)}\n\n"
-                if ev.get("type") == "done":
-                    return
-            if not events:
-                idle += 1
-                job = STORE.get_job(jid)
-                if job and job.get("status") in ("completed", "failed", "cancelled"):
-                    yield f"data: {json.dumps({'type': 'done', 'job': {'id': jid, 'status': job['status']}})}\n\n"
-                    return
-                if idle > 600:
-                    return
-            await asyncio.sleep(0.25)
+        try:
+            last = after
+            idle = 0
+            deadline = time.monotonic() + STREAM_MAX_SECONDS
+            while time.monotonic() < deadline:
+                events = STORE.get_events(jid, last)
+                for ev in events:
+                    last = ev["seq"]
+                    yield f"data: {json.dumps(ev, default=str)}\n\n"
+                    if ev.get("type") == "done":
+                        return
+                if not events:
+                    idle += 1
+                    job = STORE.get_job(jid)
+                    if job and job.get("status") in ("completed", "failed", "cancelled"):
+                        yield f"data: {json.dumps({'type': 'done', 'job': {'id': jid, 'status': job['status']}})}\n\n"
+                        return
+                    if idle > 600:
+                        return
+                await asyncio.sleep(0.25)
+        finally:
+            STREAMS.release(lease)
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

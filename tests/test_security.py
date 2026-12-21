@@ -155,3 +155,54 @@ def test_non_finite_component_values_are_ignored():
     )
     out = _extract_passives(SimpleNamespace(sch=sch))
     assert [p["ref"] for p in out] == ["R2"]
+
+
+# ---------- SSE connection cap ----------
+
+def test_lease_limit_global_per_key_release_and_expiry():
+    lim = security.LeaseLimit("PCB_SENTINEL_TEST_UNUSED", 3, "PCB_SENTINEL_TEST_UNUSED2", 2, ttl_s=0.2)
+    a1, a2 = lim.acquire("job-a"), lim.acquire("job-a")
+    assert a1 and a2
+    assert lim.acquire("job-a") is None                # per-job cap
+    b1 = lim.acquire("job-b")
+    assert b1 and lim.acquire("job-c") is None         # global cap (3)
+    lim.release(a1)
+    assert lim.acquire("job-c")                        # a slot freed up
+    import time
+    time.sleep(0.25)
+    assert lim.active() == 0                           # leases that were never released expire
+    lim.release(12345)                                 # releasing an unknown lease is harmless
+
+
+def test_lease_limit_bad_env_falls_back(monkeypatch):
+    monkeypatch.setenv("PCB_SENTINEL_TEST_BAD", "lots")
+    lim = security.LeaseLimit("PCB_SENTINEL_TEST_BAD", 7, "PCB_SENTINEL_TEST_BAD", 5, ttl_s=1)
+    assert (lim.total, lim.per_key) == (7, 5)
+
+
+def _started_job(client, sample_zip, monkeypatch):
+    r = client.post("/api/projects/import", files={"file": ("DemoBoard.zip", sample_zip.read_bytes(), "application/zip")})
+    pid = r.json()["project"]["id"]
+    j = client.post(f"/api/projects/{pid}/jobs", json={"profile": "Quick"})
+    assert j.status_code == 200, j.text
+    return j.json()["job_id"]
+
+
+def test_stream_is_refused_with_429_when_cap_reached(client, sample_zip, no_external_tools, monkeypatch):
+    jid = _started_job(client, sample_zip, monkeypatch)
+    monkeypatch.setattr(api_main, "STREAMS", security.LeaseLimit("PCB_SENTINEL_TEST_UNUSED", 1, "PCB_SENTINEL_TEST_UNUSED2", 1, ttl_s=60))
+    held = api_main.STREAMS.acquire(jid)
+    r = client.get(f"/api/jobs/{jid}/stream?after=0")
+    assert r.status_code == 429 and r.headers["retry-after"] == "5"
+    assert client.get(f"/api/jobs/{jid}/events?after=0").status_code == 200   # polling still works
+    api_main.STREAMS.release(held)
+
+
+def test_stream_releases_its_slot_when_finished(client, sample_zip, no_external_tools, monkeypatch):
+    jid = _started_job(client, sample_zip, monkeypatch)
+    monkeypatch.setattr(api_main, "STREAMS", security.LeaseLimit("PCB_SENTINEL_TEST_UNUSED", 1, "PCB_SENTINEL_TEST_UNUSED2", 1, ttl_s=60))
+    r = client.get(f"/api/jobs/{jid}/stream?after=0")
+    assert r.status_code == 200 and '"type": "done"' in r.text
+    assert api_main.STREAMS.active() == 0
+    assert client.get(f"/api/jobs/{jid}/stream?after=0").status_code == 200   # slot is free again
+    assert api_main.STREAMS.active() == 0
