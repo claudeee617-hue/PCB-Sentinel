@@ -102,7 +102,15 @@ Local check that cannot run in this chat: there is no Docker daemon here, so the
 
 The complete runnable package (source, tests, built dashboard, sample, screenshots) is distributed as `PCB_Sentinel_v1_4.zip`. This repository carries the documentation, build/CI configuration and release notes.
 
-## Checks (31 registered)
+## P2 specialist adapters
+
+Three opt-in analytical adapters are registered as checks: `thermal` (component power,
+copper-area thermal estimate, junction temperature), `sipi` (impedance, return path,
+decoupling, IR drop) and `rf` (Z0, electrical length, first-order matching overview). They
+are estimates only (`analytically_estimated`); there is no EM or field solver, and EMC
+compliance remains intentionally unsupported. See [`docs/specialist_adapters.md`](docs/specialist_adapters.md).
+
+## Checks (34 registered)
 
 Schematic (native ERC, static, hierarchy, labels, power, no-connect, net classes), PCB (native DRC, outline, parse, connectivity opens/unrouted/orphans/dangling, track width, clearance, copper-to-edge, annular ring, hole spacing, courtyard overlap, via checks, zone fill/islands), cross-artifact (schematic/PCB parity, Gerber completeness, Gerber vs PCB, drill vs PCB, BOM, BOM vs PCB, placement vs PCB, 3D models), DFM (silk width, silk over pads/holes incl. text, mask sliver between pad/via openings, mask openings over other-net copper), analysis (decoupling, voltage-drop estimate, high-speed skew/impedance/return path/via stub), simulation (SPICE + analytical estimates).
 

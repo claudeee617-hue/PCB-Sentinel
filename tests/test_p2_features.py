@@ -138,7 +138,9 @@ def test_assistant_cloud_needs_consent_key_and_filters_refs(monkeypatch, jb):
 # ---- P2.5
 def test_adapters_are_honest():
     reg = {a["id"]: a for a in adapters.adapter_registry({}, {})}
-    assert reg["dc_drop"]["state"].startswith("BLOCKED") and reg["thermal"]["status"] == "planned"
+    assert reg["dc_drop"]["state"].startswith("BLOCKED") and reg["thermal"]["status"] == "implemented"
+    assert reg["thermal"]["state"].startswith("BLOCKED") and reg["si_pi"]["status"] == "implemented"
+    assert reg["rf"]["status"] == "implemented" and reg["em_solver"]["status"] == "planned"
     assert reg["emc"]["status"] == "not_supported" and reg["spice_schematic"]["state"].startswith("BLOCKED")
     reg2 = {a["id"]: a for a in adapters.adapter_registry({"net_currents": {"VCC": 1}}, {"ngspice": {"available": True}})}
     assert reg2["dc_drop"]["state"] == "READY" and reg2["spice_schematic"]["state"] == "READY"
@@ -221,7 +223,7 @@ def test_api_p2_routes(sample_zip, monkeypatch, no_external_tools):
     r = c.post(f"/api/jobs/{ids[0]}/assistant", json={"question": "Why is this HOLD?"})
     assert r.status_code == 200 and r.json()["references"]
     ad = {a["id"]: a for a in c.get(f"/api/jobs/{ids[0]}/adapters").json()["adapters"]}
-    assert ad["thermal"]["status"] == "planned"
+    assert ad["thermal"]["status"] == "implemented" and ad["emc"]["status"] == "not_supported"
     assert c.post(f"/api/projects/{pid}/rename", json={"name": "Renamed"}).json()["project"]["name"] == "Renamed"
     assert len(c.get(f"/api/projects/{pid}/history/export").json()["runs"]) == 2
     assert c.get(f"/api/projects/{pid}").json()["project"]["last_opened_at"]

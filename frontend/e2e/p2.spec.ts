@@ -110,7 +110,11 @@ test.describe("P2 dashboard", () => {
     }
     const ad = (await (await request.get(`/api/jobs/${jobs[0]}/adapters`)).json()).adapters;
     const by = Object.fromEntries(ad.map((a: any) => [a.id, a]));
-    expect(by.thermal.status).toBe("planned");
+    expect(by.thermal.status).toBe("implemented");
+    expect(by.thermal.state).toContain("BLOCKED");
+    expect(by.si_pi.status).toBe("implemented");
+    expect(by.rf.status).toBe("implemented");
+    expect(by.em_solver.status).toBe("planned");
     expect(by.emc.status).toBe("not_supported");
   });
 
