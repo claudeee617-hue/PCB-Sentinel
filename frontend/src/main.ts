@@ -1,6 +1,5 @@
 import "./style.css";
-import { apiGet, apiPost, uploadZip, esc, pct, num, toast, getToken, installAuthedDownloads } from "./api";
-import { apiGet, apiPost, uploadZip, uploadDatasheet, esc, pct, num, toast, getToken } from "./api";
+import { apiGet, apiPost, uploadZip, uploadDatasheet, esc, pct, num, toast, getToken, installAuthedDownloads } from "./api";
 import { mountBoard, findingXY } from "./boardView";
 import { drawWaveform, drawDrillMap } from "./charts";
 import { bindBoard3D } from "./viewer3d";
@@ -1211,6 +1210,8 @@ async function mountTestbench() {
     S.testbenchLoading = false;
   }
   if (S.view === "testbench") render();
+}
+
 function bindDatasheets() {
   const inp = $("#dsfile") as HTMLInputElement | null;
   if (inp) inp.addEventListener("change", async () => {
