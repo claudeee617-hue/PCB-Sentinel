@@ -158,3 +158,49 @@ def dir_size_bytes(root) -> int:
             except OSError:
                 continue
     return total
+
+
+class LeaseLimit:
+    """Caps concurrent long-lived requests (SSE streams): a global cap and a per-key cap.
+
+    Every lease carries an expiry so that a lease whose release never ran (client vanished before
+    the response generator started) cannot hold a slot forever.
+    """
+
+    def __init__(self, env_total: str, default_total: int, env_per_key: str, default_per_key: int, ttl_s: float):
+        def _int(name: str, default: int) -> int:
+            try:
+                return max(1, int(os.environ.get(name, default)))
+            except ValueError:
+                return default
+        self.total = _int(env_total, default_total)
+        self.per_key = _int(env_per_key, default_per_key)
+        self.ttl = ttl_s
+        self._leases: dict[int, tuple[str, float]] = {}
+        self._next = 0
+        self._lock = threading.Lock()
+
+    def _reap(self, now: float) -> None:
+        for token in [t for t, (_k, exp) in self._leases.items() if exp <= now]:
+            del self._leases[token]
+
+    def acquire(self, key: str) -> int | None:
+        now = time.monotonic()
+        with self._lock:
+            self._reap(now)
+            if len(self._leases) >= self.total:
+                return None
+            if sum(1 for k, _e in self._leases.values() if k == key) >= self.per_key:
+                return None
+            self._next += 1
+            self._leases[self._next] = (key, now + self.ttl)
+            return self._next
+
+    def release(self, token: int) -> None:
+        with self._lock:
+            self._leases.pop(token, None)
+
+    def active(self) -> int:
+        with self._lock:
+            self._reap(time.monotonic())
+            return len(self._leases)
