@@ -63,7 +63,7 @@ cancel flag bound long-running work.
 
 ## Datasheets, repair and secrets
 
-- Datasheet PDF handling (feature branch): uploads are validated by extension, MIME
+- Datasheet PDF handling: uploads are validated by extension, MIME
   type, `%PDF-` header, `%%EOF`, size and page limits; encrypted or active-content PDFs
   are rejected; parsing is local with no macro/script execution; raw PDFs are discarded
   and only extracted JSON is stored. Extracted values carry page references,

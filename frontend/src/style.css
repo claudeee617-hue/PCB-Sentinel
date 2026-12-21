@@ -447,7 +447,7 @@ canvas { display: block; background: #060b14; border: 1px solid var(--border); b
 .checkline:hover { background: rgba(148, 163, 184, 0.04); }
 
 /* toasts */
-.toasts { position: fixed; right: 22px; bottom: 22px; z-index: 80; display: flex; flex-direction: column; gap: 10px; align-items: flex-end; pointer-events: none; }
+.toasts { position: fixed; right: 22px; bottom: 86px; z-index: 80; display: flex; flex-direction: column; gap: 10px; align-items: flex-end; pointer-events: none; }
 .toast {
   pointer-events: auto;
   position: relative;
@@ -539,3 +539,13 @@ canvas { display: block; background: #060b14; border: 1px solid var(--border); b
 .tb-item.on { background: rgba(34,211,238,.12); border-color: rgba(34,211,238,.45); color: #fff; }
 .tb-layout > * { min-width: 0; }
 @media (max-width: 860px) { .tb-layout { grid-template-columns: minmax(0, 1fr); } }
+
+
+/* Polish: file inputs match the dashboard buttons; toasts sit above the Ask Sentinel button */
+input[type="file"] { color: var(--muted); font: inherit; font-size: 13px; max-width: 100%; }
+input[type="file"]::file-selector-button {
+  margin-right: 10px; padding: 7px 14px; border-radius: 10px; border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.1); color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+}
+input[type="file"]::file-selector-button:hover { border-color: rgba(34, 211, 238, 0.5); background: rgba(34, 211, 238, 0.1); }
+input[type="file"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 8px; }

@@ -6,6 +6,7 @@ PCB Sentinel is local-first: it runs on your own machine and works on files you 
 - Everything lives in one folder: `PCB_SENTINEL_DATA` (default `./data` in the folder where you start the server).
 - For each imported project: the uploaded ZIP (`upload.zip`, kept read-only), the extracted files, any working copies created by repairs, and a SQLite database (`sentinel.db`) of projects and jobs.
 - For each run: findings, reports, result bundles and event logs.
+- **Datasheet PDFs** you upload in the dashboard are parsed locally (`pypdf`) and the raw PDF is discarded. What is stored under the run is the extracted result as JSON: the file name, size and SHA-256, and short text lines (up to about 240 characters each) copied from the datasheet as evidence for each candidate value, with page numbers. Datasheets are usually copyrighted by their publisher, so treat those stored excerpts and any support bundle or report that includes them accordingly, and only upload datasheets you are allowed to use.
 - Nothing is encrypted at rest and nothing is removed automatically. Anyone who can read that folder can read your designs, so use normal disk permissions or an encrypted disk.
 - The designs may contain things that identify people (author names in title blocks, comments, supplier part numbers). They are kept as uploaded.
 

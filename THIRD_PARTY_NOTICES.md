@@ -16,7 +16,7 @@ PCB Sentinel itself is MIT licensed (see `LICENSE`). It depends on the open-sour
 | python-multipart | 0.0.37 | Apache-2.0 |
 | typing-extensions | 4.16.0 | PSF-2.0 |
 | opentelemetry-api (pulled in by fastapi; it only defines an API and sends nothing) | 1.46.2 | Apache-2.0 |
-| pypdf (only once the datasheet extraction feature is merged) | 7.4.2 | BSD-3-Clause |
+| pypdf (datasheet PDF text extraction; declared `>=5,<7`) | 6.21.4 | BSD-3-Clause |
 
 ## Python (development and tests only)
 `pytest` and `httpx` (see their own licences); not shipped with the application.
