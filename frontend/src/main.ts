@@ -16,6 +16,7 @@ const ICON_PATHS: Record<string, string> = {
   assembly: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   simulation: '<path d="M3 12c2 0 2-6 4-6s2 12 4 12 2-10 4-10 2 4 6 4"/>',
   reports: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+  nets: '<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 12h5l5-7M12 12l5 7"/>',
 };
 const LOGO = `<svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#818cf8"/></linearGradient></defs><path d="M13 6v-3M20 6v-3M27 6v-3M13 37v-3M20 37v-3M27 37v-3M6 13h-3M6 20h-3M6 27h-3M37 13h-3M37 20h-3M37 27h-3" stroke="url(#lg)" stroke-width="1.8" stroke-linecap="round"/><rect x="6.5" y="6.5" width="27" height="27" rx="8" stroke="url(#lg)" stroke-width="2" fill="rgba(34,211,238,.08)"/><rect class="m-chip" x="13" y="13" width="14" height="14" rx="3.5" fill="url(#lg)"/><circle cx="20" cy="20" r="2.4" fill="#06121e"/></svg>`;
 Object.assign(ICON_PATHS, P2_NAV_ICONS);
@@ -67,7 +68,8 @@ const S: any = {
   lastSeq: 0,
   live: null,
   run: { profile: "Deep", manufacturer: "generic-2layer", options: "" },
-  board: { zoom: 1, panX: 0, panY: 0, layers: {}, selectedFindingId: "" },
+  board: { zoom: 1, panX: 0, panY: 0, layers: {}, selectedFindingId: "", selectedNet: "" },
+  nets: { selected: "" },
   simCircuit: "",
   boardCleanup: null,
 };
@@ -82,6 +84,7 @@ const VIEWS = [
   ["live", "Live run"],
   ["results", "Results & repair"],
   ["board", "PCB viewer"],
+  ["nets", "Net explorer"],
   ["manufacturing", "Gerber & drill"],
   ["assembly", "BOM & placement"],
   ["simulation", "Simulation"],
@@ -91,7 +94,7 @@ const VIEWS = [
 ];
 
 function needsJob(v: string) {
-  return ["live", "results", "board", "manufacturing", "assembly", "simulation", "reports", "compare"].includes(v) || (v === "history" && !S.project);
+  return ["live", "results", "board", "nets", "manufacturing", "assembly", "simulation", "reports", "compare"].includes(v) || (v === "history" && !S.project);
 }
 
 function badge(state: string) {
@@ -537,6 +540,7 @@ function boardView() {
   <div class="toolbar">
     ${layers.map((l) => `<button class="chip ${S.board.layers[l] === false ? "off" : "on"}" data-layer="${esc(l)}">${esc(l)}</button>`).join("")}
     <button class="ghost small" id="fitboard">Fit view</button>
+    ${S.board.selectedNet ? `<span class="chip on">net: ${esc(S.board.selectedNet)}</span><button class="ghost small" id="clearnet">Clear net</button>` : ""}
     <span class="muted small">${b.footprints.length} footprints &middot; ${b.tracks.length} tracks &middot; ${b.vias.length} vias &middot; ${b.pads.length} pads &middot; outline ${b.outline_bbox ? b.outline_bbox.map((v: number) => num(v, 1)).join(" x ") + " mm" : "missing"}</span>
   </div>
   <div class="split">
@@ -548,6 +552,68 @@ function boardView() {
         </div>
       </div>
       <div id="boarddetail">${findingDetail(S.findings.find((f: any) => f.id === S.board.selectedFindingId))}</div>
+    </div>
+  </div>`;
+}
+
+function netExplorerView() {
+  const ir = S.ir;
+  if (!ir) return `<h1>Net explorer</h1><p class="sub">No parsed design data available. Run verification first.</p>`;
+  const board = ir.board || {};
+  const sch = ir.schematic || {};
+  const names = new Set<string>();
+  (board.nets || []).forEach((n: string) => n && names.add(n));
+  Object.keys(sch.nets || {}).forEach((n: string) => names.add(n));
+  (board.pads || []).forEach((p: any) => p.net && names.add(p.net));
+  (board.tracks || []).forEach((t: any) => t.net && names.add(t.net));
+  (board.vias || []).forEach((v: any) => v.net && names.add(v.net));
+  (board.zones || []).forEach((z: any) => z.net && names.add(z.net));
+  const all = Array.from(names).sort((a, b) => a.localeCompare(b));
+  if (!S.nets.selected && all.length) S.nets.selected = all[0];
+  const net = S.nets.selected;
+  const trackLength = (t: any) => {
+    const pts = t.pts || [];
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    return len;
+  };
+  const pins: string[] = (sch.nets || {})[net] || [];
+  const pads = (board.pads || []).filter((p: any) => p.net === net);
+  const tracks = (board.tracks || []).filter((t: any) => t.net === net);
+  const vias = (board.vias || []).filter((v: any) => v.net === net);
+  const zones = (board.zones || []).filter((z: any) => z.net === net);
+  const findings = (S.findings || []).filter((f: any) => {
+    const r = f.refs || {};
+    if (r.net === net || r.net_a === net || r.net_b === net) return true;
+    if (Array.isArray(r.nets) && r.nets.includes(net)) return true;
+    return false;
+  });
+  const count = (n: string) => {
+    const p = (board.pads || []).filter((x: any) => x.net === n).length;
+    const t = (board.tracks || []).filter((x: any) => x.net === n).length;
+    return `${p}p/${t}t`;
+  };
+  return `
+  <h1>Net explorer</h1>
+  <p class="sub">Pick a net to see its schematic pins, PCB pads, tracks, vias, zones and related findings together. Highlight it on the board view.</p>
+  <div class="net-layout">
+    <div class="card net-list"><h2>Nets (${all.length})</h2>
+      <div style="max-height:520px;overflow-y:auto">
+      ${all.map((n) => `<button class="net-item ${n === net ? "on" : ""}" data-net="${esc(n)}"><span class="mono">${esc(n)}</span><span class="muted small">${esc(count(n))}</span></button>`).join("") || `<p class="muted small">No nets found.</p>`}
+      </div>
+    </div>
+    <div class="card net-detail">
+      ${net ? `
+      <div class="toolbar"><h2 style="margin:0">${esc(net)}</h2>
+        <button class="primary small" data-net-board="${esc(net)}">Highlight on board</button></div>
+      <div class="net-sections">
+        <div><h3>Schematic pins (${pins.length})</h3>${pins.length ? `<div class="chips">${pins.map((p) => `<span class="chip on mono">${esc(p)}</span>`).join("")}</div>` : `<p class="muted small">No schematic pins recorded for this net.</p>`}</div>
+        <div><h3>PCB pads (${pads.length})</h3>${pads.length ? `<div style="overflow-x:auto"><table><tr><th>Ref</th><th>Pad</th><th>X</th><th>Y</th><th>Layer</th></tr>${pads.map((p: any) => `<tr><td>${esc(p.ref)}</td><td>${esc(p.number)}</td><td>${num(p.x, 2)}</td><td>${num(p.y, 2)}</td><td class="small">${esc((p.layers || []).join(", "))}</td></tr>`).join("")}</table></div>` : `<p class="muted small">No PCB pads on this net.</p>`}</div>
+        <div><h3>Tracks (${tracks.length}) &middot; ${num(tracks.reduce((a: number, t: any) => a + trackLength(t), 0), 2)} mm</h3>${tracks.length ? `<div style="overflow-x:auto"><table><tr><th>Layer</th><th>Width</th><th>Length</th><th>Line</th></tr>${tracks.map((t: any) => `<tr><td>${esc(t.layer)}</td><td>${num(t.width, 2)} mm</td><td>${num(trackLength(t), 2)} mm</td><td>${esc(String(t.line || ""))}</td></tr>`).join("")}</table></div>` : `<p class="muted small">No tracks on this net.</p>`}</div>
+        <div><h3>Vias (${vias.length})</h3>${vias.length ? `<div style="overflow-x:auto"><table><tr><th>X</th><th>Y</th><th>Size</th><th>Drill</th><th>Layers</th></tr>${vias.map((v: any) => `<tr><td>${num(v.x, 2)}</td><td>${num(v.y, 2)}</td><td>${num(v.size, 2)}</td><td>${num(v.drill, 2)}</td><td class="small">${esc((v.layers || []).join(", "))}</td></tr>`).join("")}</table></div>` : `<p class="muted small">No vias on this net.</p>`}</div>
+        <div><h3>Zones (${zones.length})</h3>${zones.length ? zones.map((z: any) => `<div class="small">${esc(z.net)} &middot; layers ${esc((z.layers || []).join(", "))}${z.keepout ? " &middot; keepout" : ""}</div>`).join("") : `<p class="muted small">No zones on this net.</p>`}</div>
+        <div><h3>Findings (${findings.length})</h3>${findings.length ? findings.map((f: any) => `<div class="checkline" data-fid="${esc(f.id)}" style="cursor:pointer">${badge(f.state)}<span class="name">${esc(f.title)}</span></div>`).join("") : `<p class="muted small">No findings reference this net.</p>`}</div>
+      </div>` : `<p class="muted">Select a net from the list.</p>`}
     </div>
   </div>`;
 }
@@ -659,6 +725,7 @@ function render() {
     case "live": mainHtml = liveView(); break;
     case "results": mainHtml = resultsView(); break;
     case "board": mainHtml = boardView(); break;
+    case "nets": mainHtml = netExplorerView(); break;
     case "manufacturing": mainHtml = manufacturingView(); break;
     case "assembly": mainHtml = assemblyView(); break;
     case "simulation": mainHtml = simulationView(); break;
@@ -802,6 +869,15 @@ function bind() {
   if (fit) fit.addEventListener("click", () => { S.board.zoom = 1; S.board.panX = 0; S.board.panY = 0; render(); });
   const simsel = $("#simselect") as HTMLSelectElement | null;
   if (simsel) simsel.addEventListener("change", () => { S.simCircuit = simsel.value; render(); });
+
+  $$("[data-net]").forEach((b) => b.addEventListener("click", () => { S.nets.selected = (b as HTMLElement).dataset.net || ""; render(); }));
+  $$("[data-net-board]").forEach((b) => b.addEventListener("click", () => {
+    S.board.selectedNet = (b as HTMLElement).dataset.netBoard || "";
+    S.board.zoom = 1.6; S.board.panX = 0; S.board.panY = 0;
+    S.view = "board"; render();
+  }));
+  const clearnet = $("#clearnet");
+  if (clearnet) clearnet.addEventListener("click", () => { S.board.selectedNet = ""; render(); });
 }
 
 async function doImport(file: File) {
