@@ -151,9 +151,9 @@ const NAV_COLORS: Record<string, string> = {
   viewer3d: "#818cf8", heatmap: "#e879f9", manufacturing: "#fbbf24",
   panel: "#fb923c", assembly: "#a3e635", bomassist: "#2dd4bf",
   datasheets: "#93c5fd", simulation: "#c084fc", testbench: "#f472b6",
-  advisors: "#f59e0b", fabtools: "#f97316", specialists: "#e879f9",
-  insights: "#4ade80", structure: "#38bdf8", collab: "#2dd4bf",
-  compare: "#818cf8", history: "#94a3b8", reports: "#22d3ee",
+  advisors: "#f59e0b", fabtools: "#f97316", specialists: "#d946ef",
+  insights: "#4ade80", structure: "#0284c7", collab: "#0f766e",
+  compare: "#6366f1", history: "#94a3b8", reports: "#0ea5e9",
 };
 
 function needsJob(v: string) {
