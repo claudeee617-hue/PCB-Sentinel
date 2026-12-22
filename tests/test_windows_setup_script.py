@@ -37,7 +37,7 @@ def test_windows_setup_discovers_kicad_from_registered_custom_install_location()
     assert 'Join-Path $installRoot "bin\\kicad-cli.exe"' in script
     assert 'Join-Path $iconDirectory "kicad-cli.exe"' in script
     assert "Start-Process $KiCadDownloadPage" in script
-    assert "Install a supported KiCad 10.0.x release." in script
+    assert "10.0.0 through 10.0.9 release" in script
 
 def test_windows_setup_accepts_only_kicad_10_0_0_through_10_0_9():
     script = (ROOT / "scripts" / "setup_windows_toolchain.ps1").read_text(encoding="utf-8")
