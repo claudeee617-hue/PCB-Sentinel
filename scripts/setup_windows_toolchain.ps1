@@ -137,4 +137,4 @@ if (Test-Path -LiteralPath $sentinel -PathType Leaf) {
 Write-Host ""
 Write-Host "Tool paths were saved for your Windows user." -ForegroundColor Green
 Write-Host "Restart the currently running PCB Sentinel server so it receives the updated environment."
-Write-Host "Then open the dashboard Toolchain panel and click Run self-test."
+Write-Host 'Then open the dashboard Toolchain panel and click Run self-test.'
