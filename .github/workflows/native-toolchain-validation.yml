@@ -57,9 +57,12 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - name: Parse PowerShell setup script
-        shell: pwsh
+      - name: Parse PowerShell setup script with Windows PowerShell 5.1
+        shell: powershell
         run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+            throw "Expected Windows PowerShell 5.1, got $($PSVersionTable.PSVersion)"
+          }
           $tokens = $null
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile(
@@ -71,7 +74,7 @@ jobs:
             $errors | Format-List
             exit 1
           }
-          Write-Output 'PowerShell syntax OK'
+          Write-Output "Windows PowerShell $($PSVersionTable.PSVersion): syntax OK"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
