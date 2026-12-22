@@ -24,6 +24,12 @@ from typing import Any
 ADVISORY = ["Advisory only. No board file is changed.",
             "Any edit needs preview, diff, explicit approval, undo and re-verification."]
 
+# Editable defaults (can be overridden per call or with job options).
+DEFAULT_TRACE_WIDTH_MM = 0.25
+DEFAULT_VIA_MAX_DIAMETER_MM = 0.45
+MCU_KEYWORDS = ("MCU", "STM", "ESP", "ATMEGA", "ATTINY", "RP2040", "PIC", "NRF", "SAMD", "LPC", "MSP430")
+POLARITY_REF_PREFIXES = ("D", "LED")
+
 
 def _board(job: dict) -> dict:
     return ((job or {}).get("ir_summary") or {}).get("board") or {}
@@ -65,11 +71,13 @@ def routing_advisor(job: dict, options: dict | None = None) -> dict:
     pad_by = {(p.get("ref"), str(p.get("number"))): p for p in pads if isinstance(p, dict)}
     fnds = [f for f in _findings(job) if "unconnected" in str(f.get("title", "")).lower()
             or "unrouted" in str(f.get("title", "")).lower() or "open" in str(f.get("title", "")).lower()]
-    width = options.get("trace_width_mm", 0.25)
+    trace_default = options.get("trace_width_mm", (job.get("options") or {}).get("trace_width_mm", DEFAULT_TRACE_WIDTH_MM))
     try:
-        width = max(0.05, float(width))
+        width = max(0.05, float(trace_default))
     except (TypeError, ValueError):
-        width = 0.25
+        width = DEFAULT_TRACE_WIDTH_MM
+    copper_layers = [str(l) for l in (board.get("copper_layers") or []) if l]
+    default_layer = copper_layers[0] if copper_layers else "F.Cu"
     sch_nets = _schematic(job).get("nets") or {}
     suggestions: list[dict] = []
     for f in fnds[:20]:
@@ -108,7 +116,8 @@ def routing_advisor(job: dict, options: dict | None = None) -> dict:
         suggestions.append({
             "finding_id": f.get("id"), "net": net or f.get("title"), "ref": ref, "pin": pin,
             "from": {"x": x1, "y": y1, "ref": ref, "pin": pin}, "to": {"x": target.get("x"), "y": target.get("y"), "ref": target.get("ref"), "pin": target.get("number")},
-            "width_mm": width, "layer": options.get("layer", "F.Cu"),
+            "width_mm": width, "layer": options.get("layer") or default_layer,
+            "available_layers": copper_layers or [default_layer],
             "candidates": [{"kind": "L_xy", "pts": cand_a, "length_mm": round(abs(x2 - x1) + abs(y2 - y1), 3)},
                            {"kind": "L_yx", "pts": cand_b, "length_mm": round(abs(x2 - x1) + abs(y2 - y1), 3)}],
             "state": "CANDIDATE_ONLY", "advisory_only": True,
@@ -244,8 +253,14 @@ def gerber_compare(job: dict) -> dict:
 
 
 # ------------------------------------------------------------------ F18 drill intelligence
-def drill_intelligence(job: dict) -> dict:
+def drill_intelligence(job: dict, via_max_diameter_mm: float | None = None) -> dict:
     ir = (job or {}).get("ir_summary") or {}
+    try:
+        via_threshold = float(via_max_diameter_mm if via_max_diameter_mm is not None
+                              else (job.get("options") or {}).get("via_max_diameter_mm", DEFAULT_VIA_MAX_DIAMETER_MM))
+    except (TypeError, ValueError):
+        via_threshold = DEFAULT_VIA_MAX_DIAMETER_MM
+    via_threshold = max(0.05, via_threshold)
     drills = ir.get("drills") or []
     board = _board(job)
     if not drills:
@@ -270,18 +285,18 @@ def drill_intelligence(job: dict) -> dict:
                     rec["diameter_mm"] = round(float(h.get("d")), 3)
                 except (TypeError, ValueError):
                     pass
-    # classify: <= 0.45 mm likely via, larger likely component/mechanical
+    # classify with the configured diameter threshold (default 0.45 mm)
     for rec in tools.values():
         dv = rec.get("diameter_mm")
-        rec["likely_class"] = "via" if (dv is not None and dv <= 0.45) else ("component_or_mechanical" if dv is not None else "unknown")
+        rec["likely_class"] = "via" if (dv is not None and dv <= via_threshold) else ("component_or_mechanical" if dv is not None else "unknown")
     pcb_vias = len(board.get("vias") or [])
     pad_holes = sum(1 for p in (board.get("pads") or []) if isinstance(p, dict) and (p.get("drill") or 0) > 0)
     return {"state": "ANALYTICALLY_ESTIMATED",
             "message": f"{len(drills)} drill file(s), {len(tools)} tool(s), {hole_total} hole hit(s).",
             "files": len(drills), "hole_hits": hole_total, "tools": sorted(tools.values(), key=lambda r: (r.get("diameter_mm") is None, r.get("diameter_mm") or 0)),
             "pcb_vias": pcb_vias, "pcb_pad_holes": pad_holes,
-            "count_matches": (hole_total >= pcb_vias),
-            "assumptions": ["Tool classification by diameter is a heuristic (<= 0.45 mm treated as via). Plating is not inferred."]}
+            "count_matches": (hole_total >= pcb_vias), "via_max_diameter_mm": via_threshold,
+            "assumptions": [f"Tool classification by diameter is a heuristic (<={via_threshold:g} mm treated as via). Plating is not inferred."]}
 
 
 # ------------------------------------------------------------------ F20 assembly feasibility
@@ -301,7 +316,7 @@ def assembly_feasibility(job: dict) -> dict:
             no_courtyard.append(f.get("ref"))
         ref = str(f.get("ref") or "")
         val = str(f.get("value") or "").upper()
-        if ref.startswith(("D", "LED", "C")) and any(k in val for k in ("LED", "DIODE", "POL", "ELEC")):
+        if (ref.startswith(POLARITY_REF_PREFIXES) or (ref.startswith("C") and "ELEC" in val)) and any(k in val for k in ("LED", "DIODE", "POL", "ELEC")):
             polarity_sensitive.append({"ref": ref, "value": f.get("value"), "rot": f.get("rot")})
     not_tested = []
     if not with_model:
@@ -383,8 +398,9 @@ def mcu_pin_conflicts(job: dict) -> dict:
             conflicts.append({"kind": "pin_on_multiple_nets", "pin": pin, "nets": uniq,
                               "detail": f"Pin {pin} appears on {len(uniq)} different nets."})
     symbols = [s for s in (sch.get("symbols") or []) if isinstance(s, dict)]
-    mcu_re = ("MCU", "STM", "ESP", "ATMEGA", "ATTINY", "RP2040", "PIC", "NRF", "SAMD", "LPC", "MSP430")
-    mcus = [s for s in symbols if any(k in (str(s.get("lib_id", "")) + str(s.get("value", ""))).upper() for k in mcu_re)]
+    keywords = (job.get("options") or {}).get("mcu_keywords") or MCU_KEYWORDS
+    keywords = tuple(str(k).upper() for k in keywords)
+    mcus = [s for s in symbols if any(k in (str(s.get("lib_id", "")) + str(s.get("value", ""))).upper() for k in keywords)]
     unconnected = []
     for s in mcus:
         ref = s.get("ref", "")
@@ -396,7 +412,8 @@ def mcu_pin_conflicts(job: dict) -> dict:
             "message": f"{len(mcus)} MCU candidate symbol(s), {len(conflicts)} pin conflict(s), {len(unconnected)} pin(s) without a net.",
             "mcus": [{"ref": s.get("ref"), "value": s.get("value"), "lib_id": s.get("lib_id")} for s in mcus],
             "conflicts": conflicts[:100], "pins_without_net": unconnected[:100],
-            "assumptions": ["MCU detection uses reference/value/library name keywords; net assignment comes from the parsed schematic net list only."]}
+            "mcu_keywords": list(keywords),
+            "assumptions": ["MCU detection uses configurable reference/value/library name keywords (options.mcu_keywords or defaults); net assignment comes from the parsed schematic net list only."]}
 
 
 # ------------------------------------------------------------------ F32/F35 firmware integration & traceability

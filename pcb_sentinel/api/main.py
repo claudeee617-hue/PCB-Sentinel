@@ -6,7 +6,6 @@ import json
 import os
 import shutil
 import threading
-import zipfile
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
@@ -25,7 +24,9 @@ from ..engine import congestion as congestion_mod
 from ..engine import eco as eco_mod
 from ..engine import panel as panel_mod
 from ..engine import projects_admin as admin_mod
+from ..engine import release as release_mod
 from ..engine import repair as repair_mod
+from ..engine import specialists as specialists_mod
 from ..engine import toolkit as toolkit_mod
 from ..engine import reports as reports_mod
 from ..engine.checks import REGISTRY
@@ -158,6 +159,7 @@ def profiles():
         "profiles": {k: {"description": v["description"], "checks": v["checks"]} for k, v in PROFILES.items()},
         "manufacturers": profiles_store.all_profiles(DATA_DIR),
         "default_manufacturer": DEFAULT_MANUFACTURER,
+        "default_profile": "Deep" if "Deep" in PROFILES else next(iter(PROFILES)),
         "checks": [{"id": c.id, "name": c.name, "category": c.category, "description": c.description,
                     "critical": c.critical, "profiles": list(c.profiles)} for c in REGISTRY.values()],
         "stages": [{"id": s[0], "name": s[1]} for s in STAGES],
@@ -760,8 +762,8 @@ def gerber_compare(jid: str):
 
 
 @app.get("/api/jobs/{jid}/drill-intelligence")
-def drill_intelligence(jid: str):
-    return {"drill_intelligence": toolkit_mod.drill_intelligence(_tool_job(jid))}
+def drill_intelligence(jid: str, via_max_diameter_mm: float | None = Query(None)):
+    return {"drill_intelligence": toolkit_mod.drill_intelligence(_tool_job(jid), via_max_diameter_mm)}
 
 
 @app.get("/api/jobs/{jid}/assembly-feasibility")
@@ -927,61 +929,115 @@ def voice_command(jid: str, body: VoiceBody):
 
 @app.get("/api/jobs/{jid}/release-package")
 def release_package(jid: str):
-    """F46: one-click evidence/release package with reports, passport, benchmark, docs and review notes."""
+    """F46: one-click evidence/release package built from shared insight helpers."""
     job = _tool_job(jid)
     project = STORE.get_project(job.get("project_id", "")) or {}
-    outdir = DATA_DIR / "releases"
-    outdir.mkdir(parents=True, exist_ok=True)
-    out = outdir / f"{jid}-release.zip"
-    report_dir = DATA_DIR / "jobs" / jid / "report"
-    # Build the package with the real local data; do not include uploaded source files or secrets.
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("release_info.json", json.dumps({
-            "product": "PCB Sentinel", "version": __version__, "job_id": jid, "project_id": job.get("project_id", ""),
-            "gate": job.get("gate", ""), "gate_reason": job.get("gate_reason", ""), "created_at": now_iso(),
-            "contents": ["report files", "documentation.md", "passport.json", "benchmark.json", "reviews.json", "audit.json", "hashes.json"],
-            "note": "Local evidence package. No uploaded source files or secrets are included.",
-        }, indent=2))
-        if report_dir.exists():
-            for f in sorted(report_dir.iterdir()):
-                if f.is_file():
-                    z.write(f, f"report/{f.name}")
-        checks = job.get("checks") or []
-        findings = [f for c in checks for f in (c.get("findings") or [])]
-        md = [f"# PCB Sentinel release evidence - {project.get('name') or job.get('project_id', '')}", "",
-              f"- Job: {jid}", f"- Profile: {job.get('profile', '')}", f"- Gate: {job.get('gate', '')}",
-              f"- Gate reason: {job.get('gate_reason', '')}", "", "## Checks", "", "| Check | State | Findings |", "| --- | --- | --- |"]
-        md += [f"| {c.get('check_id', '')} | {c.get('state', '')} | {len(c.get('findings') or [])} |" for c in checks]
-        md += ["", "## Findings", ""] + [f"- {f.get('id', '')}: {f.get('severity', '')} {f.get('state', '')} - {f.get('title', '')}" for f in findings[:300]]
-        md += ["", "## Limitations", "", "- Software verification does not guarantee first-time physical operation.",
-               "- Missing tools or models remain BLOCKED / NOT_TESTED.", "- Estimates are analytical, not physical measurements."]
-        z.writestr("documentation.md", "\n".join(md) + "\n")
-        z.writestr("passport.json", json.dumps({
-            "product": "PCB Sentinel", "version": __version__,
-            "project": {"id": project.get("id", job.get("project_id", "")), "name": project.get("name", ""), "zip_sha256": project.get("zip_sha256", "")},
-            "revision": {"job_id": jid, "profile": job.get("profile", ""), "created_at": job.get("created_at"), "finished_at": job.get("finished_at"),
-                         "input_hashes": job.get("input_hashes", {}), "report_hashes": job.get("report_hashes", {})},
-            "manufacturer_profile": (job.get("options") or {}).get("manufacturer", ""),
-            "results": {"gate": job.get("gate", ""), "gate_reason": job.get("gate_reason", ""), "coverage": job.get("coverage", {}),
-                        "checks": [{"check_id": c.get("check_id"), "state": c.get("state"), "findings": len(c.get("findings") or [])} for c in checks]},
-            "limitations": ["Software verification does not guarantee first-time physical operation.",
-                            "Missing tools or models remain BLOCKED or NOT_TESTED."],
-        }, indent=2))
-        total_checks = len(checks) or 1
-        ran = sum(1 for c in checks if c.get("state") in ("PASS", "FAIL", "WARNING"))
-        z.writestr("benchmark.json", json.dumps({
-            "metrics": {"checks_selected": len(checks), "checks_ran": ran, "rule_coverage": round(ran / total_checks, 4),
-                        "findings_total": len(findings),
-                        "findings_with_evidence": sum(1 for f in findings if f.get("evidence") or f.get("source_file"))},
-            "note": "Coverage ratios and counts, not a probability that the board works."}, indent=2))
-        z.writestr("reviews.json", json.dumps(toolkit_mod.reviews_list(DATA_DIR, jid), indent=2))
-        z.writestr("audit.json", json.dumps(toolkit_mod.audit_list(DATA_DIR, jid), indent=2))
-        z.writestr("hashes.json", json.dumps({"input_hashes": job.get("input_hashes", {}), "report_hashes": job.get("report_hashes", {})}, indent=2))
+    out = release_mod.build_release_package(job, project, DATA_DIR, DATA_DIR / "jobs" / jid / "report",
+                                           DATA_DIR / "releases" / f"{jid}-release.zip", job.get("toolchain") or detect_toolchain())
     return FileResponse(out, media_type="application/zip", filename=f"pcb-sentinel-{jid}-release.zip")
+
+
+# ---------------------------------------------------------------- specialists (F01-F05/F08/F11-F15/F24/F25/F28/F33/F34/F44/F47)
+@app.get("/api/jobs/{jid}/net-classification")
+def net_classification(jid: str):
+    return {"net_classification": specialists_mod.net_classification(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/net-criticality")
+def net_criticality(jid: str, body: dict | None = None):
+    job = _tool_job(jid)
+    return {"net_criticality": specialists_mod.net_criticality(job, body or None)}
+
+
+@app.post("/api/jobs/{jid}/copper-resistance")
+def copper_resistance(jid: str, body: dict | None = None):
+    return {"copper_resistance": specialists_mod.copper_resistance(_tool_job(jid), body or {})}
+
+
+@app.get("/api/jobs/{jid}/via-reliability")
+def via_reliability(jid: str):
+    return {"via_reliability": specialists_mod.via_reliability(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/return-path")
+def return_path(jid: str):
+    return {"return_path": specialists_mod.return_path_analyzer(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/differential-pairs")
+def differential_pairs(jid: str):
+    return {"differential_pairs": specialists_mod.differential_pair_auditor(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/testbench-generator")
+def testbench_generator(jid: str):
+    return {"testbench_generator": specialists_mod.testbench_generator(_tool_job(jid))}
+
+
+@app.post("/api/jobs/{jid}/monte-carlo")
+def monte_carlo(jid: str, body: dict | None = None):
+    return {"monte_carlo": specialists_mod.monte_carlo(_tool_job(jid), body or {})}
+
+
+@app.post("/api/jobs/{jid}/worst-case")
+def worst_case(jid: str, body: dict | None = None):
+    return {"worst_case": specialists_mod.worst_case_analysis(_tool_job(jid), body or {})}
+
+
+@app.post("/api/jobs/{jid}/power-on-sequence")
+def power_on_sequence(jid: str, body: dict | None = None):
+    seq = (body or {}).get("sequence") if isinstance(body, dict) else body
+    return {"power_on_sequence": specialists_mod.power_on_sequence(_tool_job(jid), seq)}
+
+
+@app.post("/api/jobs/{jid}/thermal-stress")
+def thermal_stress(jid: str, body: dict | None = None):
+    return {"thermal_stress": specialists_mod.thermal_stress(_tool_job(jid), body or {})}
+
+
+@app.post("/api/jobs/{jid}/footprint-datasheet")
+def footprint_datasheet(jid: str, body: dict | None = None):
+    return {"footprint_datasheet": specialists_mod.footprint_datasheet_compare(_tool_job(jid), body or None)}
+
+
+@app.post("/api/jobs/{jid}/derating")
+def derating(jid: str, body: dict | None = None):
+    return {"derating": specialists_mod.derating_dashboard(_tool_job(jid), body or None)}
+
+
+@app.get("/api/jobs/{jid}/root-cause")
+def root_cause(jid: str):
+    return {"root_cause": specialists_mod.root_cause_analysis(_tool_job(jid))}
+
+
+@app.post("/api/jobs/{jid}/protocol-audit")
+def protocol_audit(jid: str, body: dict | None = None):
+    return {"protocol_audit": specialists_mod.protocol_audit(_tool_job(jid), body or {})}
+
+
+@app.post("/api/jobs/{jid}/boot-reset")
+def boot_reset(jid: str, body: dict | None = None):
+    return {"boot_reset": specialists_mod.boot_reset_analysis(_tool_job(jid), body or None)}
+
+
+@app.get("/api/jobs/{jid}/power-heatmap")
+def power_heatmap(jid: str, cell_mm: float = Query(2.0)):
+    return {"power_heatmap": specialists_mod.power_heatmap(_tool_job(jid), cell_mm)}
+
+
+@app.post("/api/jobs/{jid}/regression-verification")
+def regression_verification(jid: str, body: dict | None = None):
+    job = _tool_job(jid)
+    body = body or {}
+    bid = str(body.get("baseline_job_id") or "")
+    baseline = _need_job(bid) if bid else None
+    return {"regression_verification": specialists_mod.regression_verification(job, baseline, body.get("fixtures"))}
+
+
 # ---------------------------------------------------------------- F16/F26/F27/F29/F49/F50: local insights
 @app.get("/api/manufacturer-profiles")
 def list_manufacturer_profiles():
-    return {"manufacturers": profiles_store.all_profiles(DATA_DIR)}
+    return {"manufacturers": profiles_store.all_profiles(DATA_DIR), "built_in": sorted(MANUFACTURER_PROFILES)}
 
 
 class ManufacturerProfileBody(BaseModel):
@@ -992,10 +1048,12 @@ class ManufacturerProfileBody(BaseModel):
 @app.post("/api/manufacturer-profiles")
 def save_manufacturer_profile(body: ManufacturerProfileBody):
     try:
+        if body.name in MANUFACTURER_PROFILES:
+            raise ValueError("built-in profiles cannot be overwritten")
         manufacturers = profiles_store.upsert(DATA_DIR, body.name, body.profile)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    return {"manufacturers": manufacturers}
+    return {"manufacturers": manufacturers, "built_in": sorted(MANUFACTURER_PROFILES)}
 
 
 @app.delete("/api/manufacturer-profiles/{name}")
@@ -1004,7 +1062,7 @@ def delete_manufacturer_profile(name: str):
         manufacturers = profiles_store.delete(DATA_DIR, name)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    return {"manufacturers": manufacturers}
+    return {"manufacturers": manufacturers, "built_in": sorted(MANUFACTURER_PROFILES)}
 
 
 @app.get("/api/jobs/{jid}/search")
