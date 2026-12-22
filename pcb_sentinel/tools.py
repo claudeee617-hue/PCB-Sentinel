@@ -84,7 +84,7 @@ def windows_tool_candidates(tool_name: str, environ: dict | None = None) -> list
                 os.path.join(local, "PCB-Sentinel", "tools", "ngspice-47", "ngspice.exe"),
             ])
         drive = env.get("SystemDrive", "C:").rstrip("\\/")
-        candidates.append(ntpath.join(drive, "Spice64", "bin", "ngspice.exe"))
+        candidates.append(ntpath.join(drive + "\\", "Spice64", "bin", "ngspice.exe"))
     return list(dict.fromkeys(candidates))
 
 
