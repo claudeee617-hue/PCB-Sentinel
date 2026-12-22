@@ -91,7 +91,7 @@ The KiCad self-test probes schematic ERC and PCB DRC command entry points separa
 
 ### KiCad release monitoring
 
-The .github/workflows/kicad-release-watch.yml workflow checks the official KiCad Windows stable-download page and release-notes feed once per week (and can be run manually). When the stable version or latest release/RC announcement changes, it opens a GitHub issue with links and the versions detected. It never upgrades users or blocks an installed version automatically. Scheduled runs activate once this workflow is merged into the repository's default branch.
+The .github/workflows/kicad-release-watch.yml workflow checks the official KiCad Windows stable-download page and release-notes feed once per day (and can be run manually). When the stable version or latest release/RC announcement changes, it opens a GitHub issue with links and the versions detected. It never upgrades users or blocks an installed version automatically. Scheduled runs activate once this workflow is merged into the repository's default branch.
 
 ## Docker
 
