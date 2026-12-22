@@ -203,7 +203,7 @@ $env:PCB_SENTINEL_KICAD_CLI = $kicadCli
 $env:PCB_SENTINEL_NGSPICE = $ngspiceExe
 
 Write-Host "ngspice: $ngspiceExe" -ForegroundColor Green
-Write-Host ($ngspiceVersionOutput -split [Environment]::NewLine | Where-Object { $_ -match '(?i)ngspice[- ]?47' } | Select-Object -First 1)
+Write-Host ($ngspiceVersionOutput -split [Environment]::NewLine | Where-Object { $_ -match '(?i)ngspice[- ]?\d+(?:\.\d+)*' } | Select-Object -First 1)
 
 $sentinel = Join-Path $RepoRoot ".venv\Scripts\pcb-sentinel.exe"
 if (Test-Path -LiteralPath $sentinel -PathType Leaf) {
