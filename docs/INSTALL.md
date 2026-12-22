@@ -80,9 +80,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup_windows_toolchain.ps1
 ```
 
 The helper:
-- Searches standard installation directories for KiCad 10 and verifies that `kicad-cli version` really reports 10.x.
-- Does not silently download or execute KiCad's large vendor installer. If KiCad 10 is missing, it opens the official [KiCad Windows download page](https://www.kicad.org/download/windows/) for the user to install it.
-- Reuses an ngspice executable beside KiCad or in a conventional local install when possible. Otherwise it downloads the stable ngspice 47 Windows 64-bit archive from the [official ngspice download page](https://ngspice.sourceforge.io/download.html), verifies SHA-256 `59225971bd68cdd1199443649aa4615a9e6d684933f205ab49006a3942518f5a`, and extracts it under `%LOCALAPPDATA%\PCB-Sentinel\tools\ngspice-47`. The existing project `.venv` installs `py7zr` only as an archive-extraction helper.
+- Requires the KiCad CLI in the exact supported range **10.0.0 through 10.0.9**. KiCad 10.0.x is mandatory for this Windows native-toolchain setup; KiCad 9, 10.1+, 10.0.10+, and other versions are rejected.
+- Searches standard installation directories, the Windows uninstall registry's `InstallLocation` and `DisplayIcon` (including per-user/custom locations), and `PATH` for `kicad-cli.exe`. It verifies the CLI's reported version before proceeding.
+- Does not silently download or execute KiCad's large vendor installer. If no supported KiCad CLI is found, it opens the official [KiCad Windows download page](https://www.kicad.org/download/windows/); the user must download and install a supported KiCad 10.0.0–10.0.9 release before rerunning the helper.
 - Saves `PCB_SENTINEL_KICAD_CLI` and `PCB_SENTINEL_NGSPICE` for the current Windows user and runs `pcb-sentinel doctor`.
 
 After setup, stop and restart the running `pcb-sentinel serve` process so it receives the updated environment. In the dashboard, open **Toolchain** and click **Run self-test**.
