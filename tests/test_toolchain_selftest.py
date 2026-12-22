@@ -58,7 +58,7 @@ def test_self_test_runs_kicad_cli_entries_and_requires_real_ngspice_waveform(mon
         ("C:/Program Files/KiCad/10.0/bin/kicad-cli.exe", ["sch", "erc", "--help"]),
         ("C:/Program Files/KiCad/10.0/bin/kicad-cli.exe", ["pcb", "drc", "--help"]),
     ]
-    assert "does not validate an uploaded board" in result["scope_note"]
+    assert "do not validate an uploaded board" in result["scope_note"]
 
 
 def test_self_test_blocks_kicad_7_native_checks(monkeypatch):
