@@ -70,16 +70,17 @@ Data directory: `./data` by default (`PCB_SENTINEL_DATA`).
 
 ## Windows host toolchain (version-agnostic KiCad + ngspice)
 
-PCB Sentinel runs locally on Windows; Docker and administrator rights are not required. Use **Windows PowerShell 5.1** (the built-in `powershell.exe`), opened at the repository root.
+PCB Sentinel runs locally on Windows; Docker and administrator rights are not required. Use **Windows PowerShell 5.1** (the built-in powershell.exe), opened at the repository root.
 
 First prepare the Python environment and build the dashboard:
 
 ~~~powershell
-if (!(Test-Path .\.venv\\Scripts\\python.exe)) {
-    py -3.12 -m venv .venv
+if (!(Test-Path .\.venv\Scripts\python.exe)) {
+    py -3 -m venv .venv
 }
-.\.venv\\Scripts\\python.exe -m pip install --upgrade pip
-.\.venv\\Scripts\\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -c "import sys; print(sys.version); assert sys.version_info >= (3, 11), 'Python 3.11+ is required'"
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 
 Push-Location .\frontend
 npm ci
@@ -92,10 +93,12 @@ Python 3.11+ and Node.js/npm are prerequisites. The project virtual environment 
 Then run the automatic KiCad CLI + ngspice setup:
 
 ~~~powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\\setup_windows_toolchain.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows_toolchain.ps1
 ~~~
 
-The setup helper prints the detected executable paths and runs `pcb-sentinel doctor` when setup succeeds. The helper:
+The setup helper prints the detected executable paths and runs pcb-sentinel doctor when setup succeeds.
+
+The helper:
 - Accepts any KiCad major/minor/patch release when its kicad-cli.exe version command runs and reports a version. It discovers versioned Program Files and per-user folders dynamically, reads the Windows uninstall registry InstallLocation and DisplayIcon (including custom locations), checks PATH, and selects the newest detected version. There is no hard-coded 10.0.x allowlist.
 - Does not silently download or execute KiCad's large vendor installer. If no working KiCad CLI is found, it opens the official [KiCad Windows download page](https://www.kicad.org/download/windows/); install any official release that includes kicad-cli. KiCad CLI is needed for native ERC/DRC and native exports, while PCB Sentinel's internal checks remain usable without it.
 - Accepts any working ngspice version bundled with KiCad or installed on the system. Only when no working ngspice is detected does it download the pinned ngspice 47 fallback, verify its SHA-256, and extract it under the current user's profile.
