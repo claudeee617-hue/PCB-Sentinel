@@ -1,4 +1,4 @@
-# PCB Sentinel Windows toolchain setup (KiCad 10 + standalone ngspice 47).
+# PCB Sentinel Windows toolchain setup (any KiCad CLI + ngspice).
 # Run from a PowerShell window in the repository root:
 #   powershell -ExecutionPolicy Bypass -File .\scripts\setup_windows_toolchain.ps1
 $ErrorActionPreference = "Stop"
@@ -24,10 +24,20 @@ $ProgramRoots = @(
 
 $KiCadCandidates = @()
 foreach ($root in $ProgramRoots) {
-    $KiCadCandidates += Join-Path $root "KiCad\10.0\bin\kicad-cli.exe"
+    $KiCadBase = Join-Path $root "KiCad"
+    $KiCadCandidates += @(Get-ChildItem -Path (Join-Path $KiCadBase "*\bin\kicad-cli.exe") -File -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.FullName })
+    $KiCadCandidates += Join-Path $KiCadBase "bin\kicad-cli.exe"
+    # Common paths remain explicit for diagnostics; newer folders are found by wildcard above.
+    foreach ($versionFolder in @("12.0", "11.0", "10.1", "10.0", "9.0", "8.0", "7.0")) {
+        $KiCadCandidates += Join-Path $KiCadBase "$versionFolder\bin\kicad-cli.exe"
+    }
 }
 if ($env:LOCALAPPDATA) {
-    $KiCadCandidates += Join-Path $env:LOCALAPPDATA "Programs\KiCad\10.0\bin\kicad-cli.exe"
+    $UserKiCadBase = Join-Path $env:LOCALAPPDATA "Programs\KiCad"
+    $KiCadCandidates += @(Get-ChildItem -Path (Join-Path $UserKiCadBase "*\bin\kicad-cli.exe") -File -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.FullName })
+    $KiCadCandidates += Join-Path $UserKiCadBase "bin\kicad-cli.exe"
 }
 
 # Some Windows installs use a per-user custom root instead of Program Files.
@@ -68,68 +78,86 @@ $PathKiCad = Get-Command "kicad-cli.exe" -ErrorAction SilentlyContinue
 if ($PathKiCad) { $KiCadCandidates += $PathKiCad.Source }
 $KiCadCandidates = $KiCadCandidates | Where-Object { $_ } | Select-Object -Unique
 
-$minimumKiCadVersion = [version]"10.0.0"
-$maximumKiCadVersion = [version]"10.0.9"
 $kicadCli = $null
 $kicadVersion = ""
+$availableKiCad = @()
 
 foreach ($candidate in $KiCadCandidates) {
     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
     try {
         $versionOutput = (& $candidate version 2>&1 | Out-String).Trim()
-        $versionMatch = [regex]::Match($versionOutput, '(?<!\d)10\.0\.\d+(?![\d.])')
+        $versionMatch = [regex]::Match($versionOutput, '(?<!\d)(\d+\.\d+(?:\.\d+)?)(?![\d.])')
         if ($LASTEXITCODE -eq 0 -and $versionMatch.Success) {
-            $candidateVersion = [version]$versionMatch.Value
-            if ($candidateVersion -ge $minimumKiCadVersion -and $candidateVersion -le $maximumKiCadVersion) {
-                $kicadCli = (Resolve-Path -LiteralPath $candidate).Path
-                $kicadVersion = $candidateVersion.ToString()
-                break
+            $candidateVersion = [version]$versionMatch.Groups[1].Value
+            $availableKiCad += [pscustomobject]@{
+                Path = (Resolve-Path -LiteralPath $candidate).Path
+                Version = $candidateVersion
             }
-            Write-Warning "Rejected unsupported KiCad CLI version $candidateVersion at $candidate. Supported range: 10.0.0 through 10.0.9."
         } elseif ($LASTEXITCODE -eq 0) {
-            Write-Warning "Could not read a supported KiCad 10.0.x version from $candidate. Supported range: 10.0.0 through 10.0.9."
+            Write-Warning "Could not parse a KiCad CLI version from $candidate. Output: $versionOutput"
         }
     } catch {
         Write-Warning "Could not execute $candidate : $($_.Exception.Message)"
     }
 }
 
+if ($availableKiCad.Count -gt 0) {
+    $selectedKiCad = $availableKiCad | Sort-Object Version -Descending | Select-Object -First 1
+    $kicadCli = $selectedKiCad.Path
+    $kicadVersion = $selectedKiCad.Version.ToString()
+}
+
 if (-not $kicadCli) {
-    Write-Warning "PCB Sentinel requires the KiCad 10 CLI, version 10.0.0 through 10.0.9. KiCad is mandatory for Windows native verification."
+    Write-Warning "No working KiCad CLI was detected. KiCad CLI is required for native ERC/DRC and native exports, but PCB Sentinel's internal checks can still run."
     if ($RegisteredKiCad.Count -gt 0) {
         foreach ($installation in $RegisteredKiCad) {
             Write-Host ("Registered KiCad: {0} version {1}; InstallLocation: {2}; DisplayIcon: {3}" -f $installation.DisplayName, $installation.DisplayVersion, $installation.InstallLocation, $installation.DisplayIcon) -ForegroundColor Yellow
         }
     }
-    Write-Host "Open the official KiCad Windows page and install a supported KiCad 10.0.x release. The installer will not be run automatically." -ForegroundColor Yellow
+    Write-Host "Open the official KiCad Windows page and install any official release that includes kicad-cli. The installer will not be run automatically." -ForegroundColor Yellow
     Start-Process $KiCadDownloadPage
     exit 2
 }
 
 Write-Host "KiCad CLI: $kicadVersion ($kicadCli)" -ForegroundColor Green
 
-# Prefer an ngspice executable beside the detected KiCad CLI, in known roots, or on PATH.
+# Prefer a working ngspice executable bundled with any installed KiCad release,
+# then common standalone locations, and finally a user-installed ngspice package.
 $NgspiceCandidates = @()
 if ($kicadCli) {
     $NgspiceCandidates += Join-Path (Split-Path -Parent $kicadCli) "ngspice.exe"
 }
 foreach ($root in $ProgramRoots) {
-    $NgspiceCandidates += Join-Path $root "KiCad\10.0\bin\ngspice.exe"
+    $KiCadBase = Join-Path $root "KiCad"
+    $NgspiceCandidates += @(Get-ChildItem -Path (Join-Path $KiCadBase "*\bin\ngspice.exe") -File -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.FullName })
+    $NgspiceCandidates += Join-Path $KiCadBase "bin\ngspice.exe"
     $NgspiceCandidates += Join-Path $root "ngspice\bin\ngspice.exe"
 }
 $NgspiceCandidates += Join-Path $env:SystemDrive "Spice64\bin\ngspice.exe"
 $NgspiceCandidates += Join-Path $NgspiceHome "Spice64\bin\ngspice.exe"
 $NgspiceCandidates += Join-Path $NgspiceHome "bin\ngspice.exe"
 $NgspiceCandidates += Join-Path $NgspiceHome "ngspice.exe"
+$NgspiceCandidates += @(Get-ChildItem -Path (Join-Path $LocalTools "*") -Filter "ngspice.exe" -File -Recurse -ErrorAction SilentlyContinue |
+    ForEach-Object { $_.FullName })
 $PathNgspice = Get-Command "ngspice.exe" -ErrorAction SilentlyContinue
 if ($PathNgspice) { $NgspiceCandidates += $PathNgspice.Source }
-$NgspiceCandidates = $NgspiceCandidates | Select-Object -Unique
+$NgspiceCandidates = $NgspiceCandidates | Where-Object { $_ } | Select-Object -Unique
 
 $ngspiceExe = $null
+$ngspiceVersionOutput = ""
 foreach ($candidate in $NgspiceCandidates) {
-    if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-        $ngspiceExe = (Resolve-Path -LiteralPath $candidate).Path
-        break
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+    try {
+        $candidateOutput = (& $candidate --version 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $candidateOutput -match '(?i)ngspice[- ]?\d+(?:\.\d+)*') {
+            $ngspiceExe = (Resolve-Path -LiteralPath $candidate).Path
+            $ngspiceVersionOutput = $candidateOutput
+            break
+        }
+        Write-Warning "Ignoring non-working ngspice candidate $candidate."
+    } catch {
+        Write-Warning "Could not execute ngspice candidate $candidate : $($_.Exception.Message)"
     }
 }
 
@@ -164,8 +192,8 @@ if (-not $ngspiceExe) {
 }
 
 $ngspiceVersionOutput = (& $ngspiceExe --version 2>&1 | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or $ngspiceVersionOutput -notmatch '(?i)ngspice[- ]?47') {
-    throw "The discovered ngspice executable did not report ngspice 47. Output: $ngspiceVersionOutput"
+if ($LASTEXITCODE -ne 0 -or $ngspiceVersionOutput -notmatch '(?i)ngspice[- ]?\d+(?:\.\d+)*') {
+    throw "The discovered ngspice executable did not report a valid version. Output: $ngspiceVersionOutput"
 }
 
 # Persist only user-scoped executable overrides; this requires no administrator rights.
