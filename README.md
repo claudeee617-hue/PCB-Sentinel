@@ -45,6 +45,22 @@ export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native E
 
 - ngspice simulates extracted RC low-pass circuits; other passive circuits stay analytical estimates on this base branch (see feature branches for wider ngspice coverage).
 
+## Dashboard
+
+**Dashboard link (local):** [http://127.0.0.1:8000](http://127.0.0.1:8000) after you run `pcb-sentinel serve` (step 3 below). This is a local-first app, so there is no hosted public dashboard; the page runs on your own computer. The dev server is [http://localhost:3000](http://localhost:3000).
+
+[![PCB Sentinel dashboard](screenshots/v13_results.png)](screenshots/v13_results.png)
+
+Open the dashboard in 3 steps:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+(cd frontend && npm ci && npm run build)
+.venv/bin/pcb-sentinel serve --port 8000
+```
+
+Then open [http://127.0.0.1:8000](http://127.0.0.1:8000), import `samples/DemoBoard.zip`, pick a profile and click **Run verification**. Source: [`frontend/`](frontend/) (vanilla TypeScript + Vite), API + static serving: [`pcb_sentinel/api/main.py`](pcb_sentinel/api/main.py).
+
 ## Run
 
 ```bash
