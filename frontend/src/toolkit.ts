@@ -1,6 +1,7 @@
 /* Dashboard views for the local toolkit features (F06/F09/F10/F17/F18/F20/F21/F22/F23/
    F30/F31/F32/F35/F36/F37/F39/F40/F41/F42/F43/F45/F46/F48) plus the ECO draft view (F38). */
 import "./p2.css";
+import { dataView, unwrap } from "./dataview";
 import { apiGet, apiPost, apiGetDownload, esc, num, toast } from "./api";
 
 export interface TkCtx { S: any; render: () => void; }
@@ -15,36 +16,35 @@ export function initToolkit(ctx: TkCtx) {
   C.S.tk = C.S.tk || { cache: {}, loading: {}, errors: {} };
 }
 
-function pretty(v: any): string {
-  return `<pre class="tk-json">${esc(JSON.stringify(v, null, 2))}</pre>`;
-}
-
-function resultHtml(name: string, title: string, note = ""): string {
+function resultHtml(name: string, title: string, note = "", idle = false): string {
   const key = k(name);
   const tk = C.S.tk;
   const err = tk.errors[key];
+  // "Run" cards stay empty until asked; only auto-loading cards show a placeholder.
+  if (idle && !err && !tk.loading[key] && !tk.cache[key]) return "";
   if (err) return `<div class="card"><h2>${esc(title)}</h2><p class="p2-err">${esc(err)}</p></div>`;
   if (tk.loading[key] || !tk.cache[key]) return `<div class="card"><h2>${esc(title)}</h2><div class="p2-skeleton"><div></div><div></div><div></div></div></div>`;
-  const d = tk.cache[key];
+  const full = tk.cache[key];
+  const d = unwrap(full);
   const state = d.state || "OK";
   const msg = d.message || d.note || "";
   const extra = Array.isArray(d.assumptions) ? d.assumptions : [];
-  return `<div class="card tk-result"><div class="p2-ad-head"><h2>${esc(title)}</h2><span class="badge b-${esc(state === "PASS" || state === "OK" || state === "READY" || state === "INTEGRATED_METADATA_ONLY" ? "PASS" : state === "BLOCKED" || state === "NOT_FOUND" || state === "MISMATCH" || state === "NOT_TESTED" ? "BLOCKED" : "WARNING")}">${esc(state)}</span></div>
+  return `<div class="card tk-result"><div class="p2-ad-head">${title ? `<h2>${esc(title)}</h2>` : ""}<span class="badge b-${esc(state === "PASS" || state === "OK" || state === "READY" || state === "INTEGRATED_METADATA_ONLY" ? "PASS" : state === "BLOCKED" || state === "NOT_FOUND" || state === "MISMATCH" || state === "NOT_TESTED" ? "BLOCKED" : "WARNING")}">${esc(state)}</span></div>
     ${note ? `<p class="small muted" style="margin-top:-4px">${esc(note)}</p>` : ""}
     ${msg ? `<p class="small" style="margin-top:6px">${esc(msg)}</p>` : ""}
     ${Array.isArray(extra) && extra.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Assumptions and limits</summary><ul style="margin:6px 0 0 16px">${extra.map((a: any) => `<li>${esc(a)}</li>`).join("")}</ul></details>` : ""}
-    <details style="margin-top:8px" open><summary class="muted small" style="cursor:pointer">Data</summary>${pretty(d)}</details></div>`;
+    ${dataView(d)}</div>`;
 }
 
 function autoCard(name: string, title: string, url: string, note = ""): string {
-  return `<div data-tk-auto data-tk-key="${esc(name)}" data-tk-url="${esc(url)}">${resultHtml(name, title, note)}</div>`;
+  return `<div data-tk-auto data-tk-key="${esc(name)}" data-tk-url="${esc(url)}" data-tk-title="${esc(title)}" data-tk-note="${esc(note)}">${resultHtml(name, title, note)}</div>`;
 }
 
 function buttonCard(name: string, title: string, url: string, controls = "", note = ""): string {
   return `<div class="card"><div class="p2-ad-head"><h2>${esc(title)}</h2></div>
     ${note ? `<p class="small muted" style="margin-top:-4px">${esc(note)}</p>` : ""}
     <div class="tk-controls">${controls}<button class="ghost small" data-tk-key="${esc(name)}" data-tk-url="${esc(url)}">Run</button></div>
-    <div data-tk-slot="${esc(name)}">${resultHtml(name, title, note)}</div></div>`;
+    <div data-tk-slot="${esc(name)}">${resultHtml(name, "", "", true)}</div></div>`;
 }
 
 export function advisorsView(): string {
@@ -280,7 +280,7 @@ function bindCollab() {
       C.S.tk.loading[key] = true;
       apiGet(url).then((d) => { C.S.tk.cache[key] = d; }).catch((e) => { C.S.tk.errors[key] = e.message; }).finally(() => { C.S.tk.loading[key] = false; C.render(); });
     } else if (el instanceof HTMLElement) {
-      el.innerHTML = resultHtml(name, "");
+      el.innerHTML = resultHtml(name, (el as HTMLElement).dataset.tkTitle || "", (el as HTMLElement).dataset.tkNote || "");
     }
   });
   const loadReviews = async () => { try { const d = await apiGet(`/api/jobs/${jid}/reviews`); renderReviews(d.reviews || []); } catch { /* shown by form errors */ } };
@@ -330,7 +330,7 @@ function bindCollab() {
       const r = await apiPost("/api/alternatives", body);
       if (out) out.innerHTML = resultHtml("alternatives-inline", "Alternative comparison");
       C.S.tk.cache[k("alternatives-inline")] = r.alternatives;
-      if (out) out.innerHTML = `<div class="small tk-inline"><span class="badge b-${r.alternatives.state === "BLOCKED" ? "BLOCKED" : "WARNING"}">${esc(r.alternatives.state)}</span> ${esc(r.alternatives.message || "")}</div>${pretty(r.alternatives)}`;
+      if (out) out.innerHTML = `<div class="small tk-inline"><span class="badge b-${r.alternatives.state === "BLOCKED" ? "BLOCKED" : "WARNING"}">${esc(r.alternatives.state)}</span> ${esc(r.alternatives.message || "")}</div>${dataView(r.alternatives)}`;
     } catch (err: any) { if (out) out.innerHTML = `<p class="p2-err small">${esc(err.message)}</p>`; }
   });
   $("#tk-eco-run")?.addEventListener("click", async () => {
@@ -341,7 +341,7 @@ function bindCollab() {
     if (out) out.innerHTML = `<div class="p2-skeleton"><div></div><div></div></div>`;
     try {
       const d = await apiGet(`/api/eco?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
-      if (out) out.innerHTML = `<div class="small tk-inline"><span class="badge b-WARNING">${esc(d.state)}</span> ${esc(d.note || "")} · ${d.summary?.total_changes ?? 0} change(s)</div>${pretty(d)}`;
+      if (out) out.innerHTML = `<div class="small tk-inline"><span class="badge b-WARNING">${esc(d.state)}</span> ${esc(d.note || "")} · ${d.summary?.total_changes ?? 0} change(s)</div>${dataView(d)}`;
     } catch (err: any) { if (out) out.innerHTML = `<p class="p2-err small">${esc(err.message)}</p>`; }
   });
   $("#tk-release")?.addEventListener("click", async () => {

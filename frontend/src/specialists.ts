@@ -1,6 +1,7 @@
 /* Specialist local analyses UI (F01-F05/F08/F11-F15/F24/F25/F28/F33/F34/F44/F47).
    Every result is labelled with its state; missing inputs show BLOCKED/NOT_TESTED. */
 import "./p2.css";
+import { dataView, unwrap } from "./dataview";
 import { apiGet, apiPost, esc, toast } from "./api";
 
 export interface SpCtx { S: any; render: () => void; }
@@ -14,9 +15,6 @@ export function initSpecialists(ctx: SpCtx) {
   C.S.sp = C.S.sp || { cache: {}, loading: {}, errors: {} };
 }
 
-function pretty(v: any): string {
-  return `<pre class="tk-json">${esc(JSON.stringify(v, null, 2))}</pre>`;
-}
 
 function badgeClass(state: string): string {
   if (["PASS", "OK", "NO_REGRESSION", "NO_FINDINGS", "ANALYTICALLY_ESTIMATED", "SIMULATED", "MATCHED_SUPPLIED_FIELDS"].includes(state)) return "PASS";
@@ -82,13 +80,13 @@ function resultHtml(name: string, title: string, note = ""): string {
   const sp = C.S.sp;
   if (sp.errors[key]) return `<div class="card"><h2>${esc(title)}</h2><p class="p2-err">${esc(sp.errors[key])}</p></div>`;
   if (sp.loading[key] || !sp.cache[key]) return `<div class="card"><h2>${esc(title)}</h2><div class="p2-skeleton"><div></div><div></div><div></div></div></div>`;
-  const d = sp.cache[key];
+  const d = unwrap(sp.cache[key]);
   return `<div class="card tk-result"><div class="p2-ad-head"><h2>${esc(title)}</h2><span class="badge b-${badgeClass(d.state || "OK")}">${esc(d.state || "OK")}</span></div>
     ${note ? `<p class="small muted" style="margin-top:-4px">${esc(note)}</p>` : ""}
     ${d.message ? `<p class="small" style="margin-top:6px">${esc(d.message)}</p>` : ""}
     ${d.evidence_type ? `<p class="small muted">Evidence type: ${esc(d.evidence_type)}${d.tested === false ? " · NOT_TESTED" : ""}</p>` : ""}
     ${vizHtml(d)}
-    <details style="margin-top:8px"><summary class="muted small" style="cursor:pointer">Show raw data</summary>${pretty(d)}</details></div>`;
+    ${dataView(d)}</div>`;
 }
 
 function autoCard(name: string, title: string, url: string, note = ""): string {
@@ -151,7 +149,7 @@ function inlineResult(name: string, d: any, err?: string) {
   const el = document.querySelector(`[data-sp-out="${name}"]`) as HTMLElement | null;
   if (!el) return;
   if (err) { el.innerHTML = `<p class="p2-err small">${esc(err)}</p>`; return; }
-  el.innerHTML = `<div class="small tk-inline"><span class="badge b-${badgeClass(d.state || "OK")}">${esc(d.state || "OK")}</span> ${esc(d.message || "")}</div>${vizHtml(d)}${pretty(d)}`;
+  el.innerHTML = `<div class="small tk-inline"><span class="badge b-${badgeClass(d.state || "OK")}">${esc(d.state || "OK")}</span> ${esc(d.message || "")}</div>${vizHtml(d)}${dataView(d)}`;
 }
 
 export function bindSpecialists() {
@@ -196,7 +194,7 @@ export function bindSpecialists() {
       catch { if (out) out.innerHTML = `<p class="p2-err small">Fixtures must be valid JSON.</p>`; return; }
       const r = await apiPost(`/api/jobs/${jid}/regression-verification`, { baseline_job_id, fixtures });
       const d = r.regression_verification;
-      if (out) out.innerHTML = `<div class="small tk-inline"><span class="badge b-${badgeClass(d.state || "OK")}">${esc(d.state || "")}</span> ${esc(d.message || "")}</div>${pretty(d)}`;
+      if (out) out.innerHTML = `<div class="small tk-inline"><span class="badge b-${badgeClass(d.state || "OK")}">${esc(d.state || "")}</span> ${esc(d.message || "")}</div>${dataView(d)}`;
     } catch (err: any) { if (out) out.innerHTML = `<p class="p2-err small">${esc(err.message)}</p>`; }
   });
 }

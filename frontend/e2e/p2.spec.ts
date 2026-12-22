@@ -122,6 +122,7 @@ test.describe("P2 dashboard", () => {
     const { pid } = await importAndRun(request);
     await page.setViewportSize({ width: 390, height: 844 });
     await openProject(page, pid);
+    await page.getByRole("button", { name: "Open menu" }).click(); // the phone layout keeps the views in a drawer
     await page.locator('[data-nav="compare"]').click();
     await expect(page.locator(".p2-verdict")).toBeVisible();
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
