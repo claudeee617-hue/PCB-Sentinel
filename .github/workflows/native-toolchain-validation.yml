@@ -71,7 +71,9 @@ jobs:
             [ref]$errors
           ) | Out-Null
           if ($errors.Count -gt 0) {
-            $errors | Format-List
+            foreach ($parseError in $errors) {
+              Write-Output ("{0}:{1}: {2} ({3})" -f $parseError.Extent.StartLineNumber, $parseError.Extent.StartColumnNumber, $parseError.Message, $parseError.ErrorId)
+            }
             exit 1
           }
           Write-Output "Windows PowerShell $($PSVersionTable.PSVersion): syntax OK"
