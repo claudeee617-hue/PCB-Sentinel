@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $KiCadDownloadPage = "https://www.kicad.org/download/windows/"
-$NgspiceArchiveUrl = "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/old-releases/47/ngspice-47_64.7z/download"
+$NgspiceArchiveUrl = "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/ngspice-47_64.7z/download"
 $NgspiceSha256 = "59225971bd68cdd1199443649aa4615a9e6d684933f205ab49006a3942518f5a"
 $LocalTools = Join-Path $env:LOCALAPPDATA "PCB-Sentinel\tools"
 $NgspiceHome = Join-Path $LocalTools "ngspice-47"
