@@ -75,13 +75,13 @@ PCB Sentinel runs locally on Windows; Docker and administrator rights are not re
 First prepare the Python environment and build the dashboard:
 
 ~~~powershell
-if (!(Test-Path .\\.venv\\Scripts\\python.exe)) {
+if (!(Test-Path .\.venv\\Scripts\\python.exe)) {
     py -3.12 -m venv .venv
 }
-.\\.venv\\Scripts\\python.exe -m pip install --upgrade pip
-.\\.venv\\Scripts\\python.exe -m pip install -e ".[dev]"
+.\.venv\\Scripts\\python.exe -m pip install --upgrade pip
+.\.venv\\Scripts\\python.exe -m pip install -e ".[dev]"
 
-Push-Location .\\frontend
+Push-Location .\frontend
 npm ci
 npm run build
 Pop-Location
@@ -92,7 +92,7 @@ Python 3.11+ and Node.js/npm are prerequisites. The project virtual environment 
 Then run the automatic KiCad CLI + ngspice setup:
 
 ~~~powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\setup_windows_toolchain.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\\setup_windows_toolchain.ps1
 ~~~
 
 The setup helper prints the detected executable paths and runs `pcb-sentinel doctor` when setup succeeds. The helper:
