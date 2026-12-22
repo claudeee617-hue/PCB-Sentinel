@@ -21,9 +21,10 @@ PYTHONPATH=. .venv/bin/pytest -q
 ```
 
 On the base `main` branch this gives `102 passed, 2 skipped` without external tools.
-Feature branches add tests; the two real-tool tests in `tests/test_real_tools.py` skip
-when KiCad 8+ / ngspice are absent. With real tools configured, they must run and pass
-instead of skipping.
+Feature branches add tests; real-tool tests in `tests/test_real_tools.py` skip
+only when the required `sch erc` and `pcb drc` CLI commands or ngspice are absent.
+KiCad version numbers alone do not decide whether a native command test is skipped.
+With the required tools configured, the tests must run and pass instead of skipping.
 
 Focused real-tool checks:
 
