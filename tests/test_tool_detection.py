@@ -188,7 +188,7 @@ def test_windows_version_detection_is_not_major_or_minor_gated(tmp_path, monkeyp
     monkeypatch.delenv("PCB_SENTINEL_NGSPICE", raising=False)
 
     for version in ("7.0.11", "8.0.0", "9.0.3", "10.0.10", "10.1.0", "11.0.0", "12.2.3"):
-        candidate = _script(tmp_path, "kicad-" + version.replace(".", "-") + ".exe", f'echo "{version}"\\n')
+        candidate = _script(tmp_path, "kicad-" + version.replace(".", "-") + ".exe", f'echo "{version}"\n')
         monkeypatch.setattr(tools_mod, "windows_tool_candidates", lambda _name, environ=None, path=str(candidate): [path])
         detected = tools_mod.detect_toolchain()["kicad-cli"]
         assert detected["available"] is True
