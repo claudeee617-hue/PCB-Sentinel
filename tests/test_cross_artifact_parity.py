@@ -135,3 +135,11 @@ def test_gerber_drill_alignment_na(sample_zip, tmp_path):
     ctx.gerbers = [g for g in ctx.gerbers if g.layer != "Edge.Cuts"]
     res = REGISTRY["gerber_drill_alignment"].run(CheckContext(project=ctx))
     assert res.state == "NOT_APPLICABLE"
+
+
+def test_bom_sch_footprint_ignores_library_prefix(sample_zip, tmp_path):
+    ctx = _ctx(sample_zip, tmp_path)
+    sym = next(s for s in ctx.schematic.symbols if s.footprint and ":" in s.footprint)
+    ctx.boms = [BomLine(refs=[sym.ref], value=sym.value, footprint=sym.footprint.split(":")[-1])]
+    res = REGISTRY["bom_sch_value_footprint"].run(CheckContext(project=ctx))
+    assert res.findings == []

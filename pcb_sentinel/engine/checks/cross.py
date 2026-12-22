@@ -917,7 +917,7 @@ class BomSchValueFootprintParityCheck(Check):
                     suggested_fix="Regenerate the BOM from the schematic.",
                     repair_tier="A", repair_action="regenerate_exports", confidence="high",
                     artifact="assembly"))
-            if line.footprint and sym.footprint and _norm(line.footprint) != _norm(sym.footprint):
+            if line.footprint and sym.footprint and _fp_short(line.footprint) != _fp_short(sym.footprint):
                 findings.append(finding(
                     self.id, f"Footprint mismatch for {ref}: BOM '{line.footprint}' vs schematic '{sym.footprint}'",
                     state=FAIL, severity=ERROR, category="cross",
