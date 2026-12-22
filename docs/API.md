@@ -21,6 +21,7 @@ endpoint when `PCB_SENTINEL_API_TOKEN` is set.
 | --- | --- | --- |
 | GET | `/api/health` | `{status, product, version, time}` |
 | GET | `/api/toolchain` | Detected `kicad-cli` and `ngspice` info; unavailable/failed versions report `available: false` and `BLOCKED` reasons |
+| POST | `/api/toolchain/self-test` | Re-detect tools, smoke-test KiCad ERC/DRC command entry points, and run a generated ngspice RC transient; rate-limited; not a project verdict |
 | GET | `/api/queue` | Concurrency limit, running and queued counts |
 | GET | `/api/profiles` | Built-in profiles, manufacturer profiles and their checks |
 
