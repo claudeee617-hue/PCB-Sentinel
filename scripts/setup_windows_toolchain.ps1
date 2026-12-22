@@ -12,7 +12,7 @@ $LocalTools = Join-Path $env:LOCALAPPDATA "PCB-Sentinel\tools"
 $NgspiceHome = Join-Path $LocalTools "ngspice-47"
 
 Write-Host ""
-Write-Host "PCB Sentinel — Windows toolchain setup" -ForegroundColor Cyan
+Write-Host "PCB Sentinel - Windows toolchain setup" -ForegroundColor Cyan
 Write-Host "Repository: $RepoRoot"
 
 # KiCad is a large, signed vendor installer. Do not silently download or run it.
