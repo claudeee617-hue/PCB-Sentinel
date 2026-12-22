@@ -109,8 +109,7 @@ def test_windows_detection_finds_kicad_10_and_ngspice_without_path(tmp_path, mon
     kicad.parent.mkdir(parents=True)
     ngspice.parent.mkdir(parents=True)
     kicad.write_text('#!/bin/sh\n[ "$1" = "version" ] && echo "10.0.9"\n', encoding="utf-8")
-    ngspice.write_text('#!/bin/sh\necho "******
-ngspice-47"\n', encoding="utf-8")
+    ngspice.write_text('#!/bin/sh\necho "ngspice-47"\n', encoding="utf-8")
     kicad.chmod(0o755)
     ngspice.chmod(0o755)
 
