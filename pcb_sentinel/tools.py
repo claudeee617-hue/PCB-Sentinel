@@ -95,14 +95,12 @@ def _resolve_default_tool(env_name: str, command: str, tool_name: str) -> str:
         # A broken explicit override must remain BLOCKED; never silently select
         # a different installation behind the operator's back.
         return resolve_tool_path(configured)
-    found = shutil.which(command)
-    if found:
-        return found
     if _is_windows():
         for candidate in windows_tool_candidates(tool_name):
             if os.path.isfile(candidate):
                 return os.path.abspath(candidate)
-    return ""
+    found = shutil.which(command)
+    return found or ""
 
 
 def _probe_version(cmd: list[str], kind: str, timeout: float = 5.0) -> tuple[str, str]:
