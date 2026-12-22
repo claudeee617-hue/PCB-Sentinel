@@ -7,6 +7,33 @@ import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapte
 import { initPanel, panelView, bindPanel } from "./panel";
 import { initPalette } from "./palette";
 
+const VIEWS = [
+  ["import", "Import project"],
+  ["project", "Project & run"],
+  ["live", "Live run"],
+  ["results", "Results & repair"],
+  ["board", "PCB viewer"],
+  ["nets", "Net explorer"],
+  ["viewer3d", "3D viewer"],
+  ["heatmap", "Congestion heatmap"],
+  ["manufacturing", "Gerber & drill"],
+  ["panel", "Panelization"],
+  ["assembly", "BOM & placement"],
+  ["bomassist", "BOM assistant"],
+  ["datasheets", "Datasheet PDF"],
+  ["simulation", "Simulation"],
+  ["testbench", "SPICE testbench"],
+  ["advisors", "Routing advisors"],
+  ["fabtools", "Fab tools"],
+  ["specialists", "Specialist analyses"],
+  ["insights", "Insights & docs"],
+  ["structure", "Stack, 3D & firmware"],
+  ["collab", "Reviews & release"],
+  ["compare", "Compare runs"],
+  ["history", "Project history"],
+  ["reports", "Reports"],
+];
+
 installAuthedDownloads();
 initPalette(() => [
   ...VIEWS.map(([id, label]) => ({
