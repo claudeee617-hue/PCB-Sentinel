@@ -819,6 +819,22 @@ def signal_animation(jid: str, net: str = Query("")):
     return {"signal_animation": toolkit_mod.signal_animation(_tool_job(jid), net)}
 
 
+@app.get("/api/jobs/{jid}/net-explorer")
+def net_explorer(jid: str, net: str = Query("")):
+    return {"net_explorer": toolkit_mod.net_explorer(_tool_job(jid), net)}
+
+
+@app.get("/api/jobs/{jid}/bom-assistant")
+def bom_assistant(jid: str):
+    return {"bom_assistant": toolkit_mod.bom_assistant(_tool_job(jid), None)}
+
+
+@app.post("/api/jobs/{jid}/bom-assistant")
+def bom_assistant_compare(jid: str, body: dict | None = None):
+    meta = (body or {}).get("metadata") if isinstance(body, dict) else None
+    return {"bom_assistant": toolkit_mod.bom_assistant(_tool_job(jid), meta if isinstance(meta, dict) else {})}
+
+
 @app.get("/api/projects/{pid}/timeline")
 def project_timeline(pid: str):
     try:

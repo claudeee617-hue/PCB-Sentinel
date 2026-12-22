@@ -7,14 +7,17 @@ and never presented as physical measurements, field-solver results or certificat
 from __future__ import annotations
 
 import math
+import os
 import random
 import re
+import tempfile
 from typing import Any
 
 from . import compare as compare_mod
 from .toolkit import _board, _dist, _findings, _schematic
 
 ESTIMATED = "ANALYTICALLY_ESTIMATED"
+SIMULATED = "SIMULATED"
 LIMITED = "LIMITED"
 BLOCKED = "BLOCKED"
 NOT_TESTED = "NOT_TESTED"
@@ -22,7 +25,8 @@ NOT_APPLICABLE = "NOT_APPLICABLE"
 
 
 def _out(state: str, message: str, **extra) -> dict:
-    d = {"state": state, "message": message, "evidence_type": "analytically_estimated",
+    d = {"state": state, "message": message,
+         "evidence_type": "simulated" if state == SIMULATED else "analytically_estimated",
          "advisory_only": True}
     d.update(extra)
     return d
@@ -59,6 +63,50 @@ def _parse_value(text: Any, kind: str) -> float | None:
     """Parse values like 10k, 4.7k, 100nF, 4u7, 1M into base units."""
     from .checks.simulation import parse_value
     return parse_value(str(text or ""), kind)
+
+
+def _ngspice_run(title: str, body: list[str], outputs: list[str]) -> tuple[bool, dict | None, str]:
+    """Run a generated ngspice transient deck. Never accepts uploaded deck text."""
+    from ..tools import detect_toolchain
+    tc = detect_toolchain().get("ngspice", {})
+    if not tc.get("available") or not tc.get("path"):
+        return False, None, "ngspice not installed"
+    for ln in body:
+        if "\n" in ln or "\r" in ln:
+            return False, None, "invalid generated netlist line"
+    tmp = tempfile.mkdtemp(prefix="pcb_sentinel_spec_")
+    waves = os.path.join(tmp, "waves.txt")
+    cir = os.path.join(tmp, "tb.cir")
+    deck = [f"* PCB Sentinel generated simulation: {_safe_ref(title)}", *body,
+            ".control", "run", f"wrdata {waves} {' '.join(outputs)}", ".endc", ".end"]
+    try:
+        with open(cir, "w", encoding="utf-8") as f:
+            f.write("\n".join(deck) + "\n")
+        from .checks.base import run_tool
+        rc, so, se = run_tool([tc["path"], "-b", "-o", os.path.join(tmp, "ngspice.log"), cir], timeout=60)
+        if rc != 0 or not os.path.exists(waves):
+            return False, None, ((se or so or "ngspice failed")[:300])
+        times: list[float] = []
+        signals: dict[str, list[float]] = {o: [] for o in outputs}
+        with open(waves, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) < 2 * len(outputs):
+                    continue
+                try:
+                    t = float(parts[0])
+                    vals = [float(parts[2 * k + 1]) for k in range(len(outputs))]
+                except (ValueError, IndexError):
+                    continue
+                times.append(t)
+                for o, v in zip(outputs, vals):
+                    signals[o].append(v)
+        if not times:
+            return False, None, "ngspice produced no waveform data"
+        return True, {"time": times, "signals": signals}, ""
+    finally:
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 # ------------------------------------------------------------------ F01 net classification
@@ -419,7 +467,8 @@ def _track_length(tracks: list[dict], net: str) -> float:
 
 
 def differential_pair_auditor(job: dict) -> dict:
-    """F08: declared differential pair membership, length/skew, vias and width."""
+    """F08: declared differential pair membership, length/skew, vias, width and
+    propagation-delay/skew estimate when a stack-up (er, h_mm) is declared."""
     options = (job or {}).get("options") or {}
     pairs = options.get("diff_pairs")
     if not pairs:
@@ -430,6 +479,10 @@ def differential_pair_auditor(job: dict) -> dict:
     if not tracks:
         return _out(BLOCKED, "No routed tracks in the board IR.")
     tol = _num(options.get("diff_pair_skew_tolerance_mm"), 1.0) or 1.0
+    stackup = options.get("stackup") if isinstance(options.get("stackup"), dict) else {}
+    er = _num(stackup.get("er"), None)
+    c0 = 299792458.0
+    delay_ps_per_mm = 1000.0 * math.sqrt(er) / (c0 / 1000.0) if er and er > 0 else None
     normalized: list[tuple[str, str, str]] = []
     if isinstance(pairs, dict):
         for name, v in pairs.items():
@@ -469,18 +522,26 @@ def differential_pair_auditor(job: dict) -> dict:
             notes.append(f"via count differs: {p_vias} vs {n_vias}")
         if state == "REVIEW":
             issues += 1
+        delay_p = round(lp * delay_ps_per_mm, 2) if delay_ps_per_mm else None
+        delay_n = round(ln * delay_ps_per_mm, 2) if delay_ps_per_mm else None
+        skew_ps = round(abs((lp - ln) * delay_ps_per_mm), 2) if delay_ps_per_mm else None
+        if skew_ps is not None and skew_ps > 0:
+            notes.append(f"estimated propagation-delay skew {skew_ps} ps (er={er:g}, uniform microstrip approximation)")
         rows.append({"pair": name, "positive_net": p, "negative_net": n, "positive_length_mm": round(lp, 3),
                      "negative_length_mm": round(ln, 3), "skew_mm": round(skew, 3), "tolerance_mm": tol,
                      "positive_vias": p_vias, "negative_vias": n_vias,
                      "positive_avg_width_mm": round(sum(pw) / len(pw), 4) if pw else None,
                      "negative_avg_width_mm": round(sum(nw) / len(nw), 4) if nw else None,
+                     "positive_delay_ps": delay_p, "negative_delay_ps": delay_n, "skew_ps": skew_ps,
                      "state": state, "notes": notes})
     if not rows:
         return _out(LIMITED, "options.diff_pairs contained no usable pair entries (expected {name: [P, N]}).", tested=False, pairs=[])
-    return _out(ESTIMATED, f"{len(rows)} differential pair(s) audited; {issues} need review.",
-                pairs=rows,
+    return _out(ESTIMATED, f"{len(rows)} differential pair(s) audited; {issues} need review."
+                + (f" Propagation delay estimated with declared er={er:g}." if delay_ps_per_mm else " Stack-up er/h not declared: propagation delay NOT_TESTED."),
+                pairs=rows, propagation_model="uniform_microstrip_v = c/sqrt(er)" if delay_ps_per_mm else None,
                 assumptions=["Pair membership comes only from options.diff_pairs.",
-                             "Polarity, coupling gap and constraint compliance are not inferred beyond length/skew, vias and average width."])
+                             "Propagation delay uses c/sqrt(er) from options.stackup.er; it is a first-order estimate, not a 2D field-solver result.",
+                             "Polarity, coupling gap, impedance and constraint compliance are not inferred beyond length/skew, vias and average width."])
 
 
 # ------------------------------------------------------------------ F11 testbench generator
@@ -789,9 +850,54 @@ def power_on_sequence(job: dict, sequence: list | None = None) -> dict:
     missing = [s["rail"] for s in steps if not s["net_found_in_schematic"]]
     if missing:
         issues.append("declared rail(s) not found in schematic nets: " + ", ".join(missing))
-    return _out(ESTIMATED, f"{len(steps)} rail step(s) ordered. Analytical timing only; no circuit simulation was run.",
-                steps=steps, total_duration_ms=round(t, 3), issues=issues,
-                assumptions=["Ramp shape is linear between start_ms and end_ms; actual regulator startup is not modelled.",
+    # ngspice transient simulation of the declared linear ramps with a 1 kohm load per rail.
+    total_s = max(t, 0.001) / 1000.0
+    tstep = max(total_s / 500.0, 1e-9)
+    nodes, body, outputs = [], [], []
+    for i, s in enumerate(steps):
+        node = f"rail{i}"
+        nodes.append(node)
+        start_s = s["start_ms"] / 1000.0
+        end_s = s["end_ms"] / 1000.0
+        v = s["voltage_v"]
+        body += [f"V{i} {node} 0 PWL(0 0 {start_s:.9g} 0 {end_s:.9g} {v:.9g} {total_s:.9g} {v:.9g})",
+                 f"RL{i} {node} 0 1k"]
+        outputs.append(f"v({node})")
+    body += [f".tran {tstep:.9g} {total_s:.9g} 0 {tstep:.9g}"]
+    ok, wf, log = _ngspice_run("power_on_sequence", body, outputs)
+    sim = {"source": "ngspice" if ok else "not_run", "ngspice_available": ok,
+           "load": "1 kohm per rail", "waveforms": None}
+    if ok and wf:
+        sim["waveforms"] = {"time_ms": [round(x * 1000.0, 6) for x in wf["time"]],
+                            "rails": [{**s, "node": n, "voltage_v_series": [round(v, 4) for v in wf["signals"][f"v({n})"]]}
+                                      for s, n in zip(steps, nodes)]}
+        for s in steps:
+            s["simulated"] = True
+    else:
+        # Analytical time-domain ramp simulation with the same PWL definition (no ngspice binary).
+        npts = 101
+        times_ms = [round(t * i / (npts - 1), 6) for i in range(npts)]
+        rails = []
+        for s in steps:
+            start, end, v = s["start_ms"], s["end_ms"], s["voltage_v"]
+            vals = []
+            for tm in times_ms:
+                if tm <= start or end <= start:
+                    vals.append(0.0 if tm < start else v)
+                elif tm >= end:
+                    vals.append(v)
+                else:
+                    vals.append(round(v * (tm - start) / (end - start), 4))
+            rails.append({**s, "voltage_v_series": vals})
+        sim.update({"source": "analytical_linear_ramp", "waveforms": {"time_ms": times_ms, "rails": rails}})
+        if not ok:
+            sim["note"] = log or "ngspice not installed; analytical ramp waveform used"
+    return _out(SIMULATED if ok else ESTIMATED,
+                f"{len(steps)} rail step(s) ordered."
+                + (" ngspice transient simulation of the declared linear ramps completed." if ok else " Analytical linear-ramp simulation used; ngspice not run (" + (log or "ngspice not installed") + ")."),
+                steps=steps, total_duration_ms=round(t, 3), issues=issues, simulation=sim,
+                assumptions=["Ramp shape is linear between start_ms and end_ms; actual regulator startup, load transient and UVLO are not modelled.",
+                             "Generated testbench uses an ideal PWL source and 1 kohm load per rail; uploaded netlists are never used.",
                              "Timing/load assumptions must be supplied by the user; this is not a sign-off."])
 
 
@@ -831,11 +937,35 @@ def thermal_stress(job: dict, inputs: dict | None = None) -> dict:
     if not rows:
         return _out(BLOCKED, "Thermal inputs contained no component entries.", tested=False, components=[])
     state = ESTIMATED if warnings == 0 else "REVIEW"
-    return {"state": state, "message": f"{len(rows)} component(s) estimated; {warnings} over limit.",
-            "evidence_type": "analytically_estimated", "components": rows,
-            "assumptions": ["Tj = ambient + power * theta_ja only. Airflow, board coupling, transient pulses and enclosure effects are not modelled.",
+    # Lumped thermal RC transient simulation: Tj(t) = Tamb + P*Rth*(1 - exp(-t/(Rth*Cth))).
+    t_end = _num(inputs.get("transient_time_s"), None)
+    for row in rows:
+        if "estimated_junction_c" not in row:
+            continue
+        cth = _num(inputs.get("thermal_capacitance_j_per_k"), None)
+        src = next((p for p in parts if str(p.get("ref") or "") == row["ref"]), {})
+        cth = _num(src.get("thermal_capacitance_j_per_k"), cth)
+        if cth is None or cth <= 0:
+            row["transient"] = None
+            continue
+        tau = row["theta_ja_c_per_w"] * cth
+        total_t = t_end if t_end and t_end > 0 else 5.0 * tau
+        n = 81
+        times = [total_t * i / (n - 1) for i in range(n)]
+        temps = [row["ambient_c"] + row["power_w"] * row["theta_ja_c_per_w"] * (1.0 - math.exp(-t / tau)) for t in times]
+        row["thermal_tau_s"] = round(tau, 4)
+        row["transient"] = {"source": "lumped_rc_analytical_transient", "time_s": [round(t, 6) for t in times],
+                            "junction_c": [round(v, 4) for v in temps], "steady_state_c": row["estimated_junction_c"],
+                            "peak_c": round(max(temps), 3)}
+    transient_count = sum(1 for r in rows if r.get("transient"))
+    return {"state": state, "message": f"{len(rows)} component(s) estimated; {warnings} over limit."
+            + (f" {transient_count} transient curve(s) simulated with a lumped thermal RC model." if transient_count else " No thermal capacitance supplied, so transient curves are NOT_TESTED."),
+            "evidence_type": "analytically_estimated", "components": rows, "transient_simulated": transient_count,
+            "solver": "steady_state + lumped_rc_transient_analytic",
+            "assumptions": ["Steady state: Tj = ambient + power * theta_ja. Transient: lumped single-RC model with declared thermal_capacitance_j_per_k.",
+                            "Airflow, board coupling, multi-die coupling, transient pulses and enclosure effects are not modelled.",
                             "This is an estimate, never thermal certification. Missing inputs are NOT_TESTED."],
-            "limitations": ["Thermal certification requires physical measurement or validated simulation."]}
+            "limitations": ["Thermal certification requires physical measurement or validated multi-node thermal simulation."]}
 
 
 # ------------------------------------------------------------------ F24 footprint-to-datasheet comparison
@@ -993,6 +1123,65 @@ def protocol_audit(job: dict, inputs: dict | None = None) -> dict:
         if not (sda and scl):
             findings.append({"protocol": "I2C", "kind": "incomplete_bus", "detail": "Only one of SDA/SCL was found in the schematic nets.",
                              "severity": "WARNING"})
+        # Simulation: RC rise time for a real pull-up resistor value plus declared bus capacitance.
+        cap_pf = _num(inputs.get("bus_capacitance_pf"), None)
+        speed_hz = _num(inputs.get("i2c_speed_hz"), 100000.0) or 100000.0
+        max_rise_ns = _num(inputs.get("max_rise_time_ns"), 1000.0 if speed_hz <= 100000 else (300.0 if speed_hz <= 400000 else 120.0)) or 1000.0
+        vdd = _num(inputs.get("i2c_vdd_v"), _num(_opt(job, "supply_voltage_v"), 3.3)) or 3.3
+        sim_rows = []
+        for n in sda + scl:
+            r_refs = resistors_on(n)
+            r_vals = []
+            for ref in r_refs:
+                val = _parse_value((symbols.get(ref) or {}).get("value"), "R")
+                if val and val > 0:
+                    r_vals.append((ref, val))
+            if not r_vals or not cap_pf or cap_pf <= 0:
+                sim_rows.append({"net": n, "state": NOT_TESTED,
+                                 "reason": "needs connected resistor value and inputs.bus_capacitance_pf to simulate I2C rise time."})
+                continue
+            r_ref, r_ohm = min(r_vals, key=lambda x: x[1])
+            tau = r_ohm * cap_pf * 1e-12
+            analytical_ns = 0.8473 * tau * 1e9
+            deck = [f"Vdd vdd 0 DC {vdd:.9g}", f"Rpu vdd bus {r_ohm:.9g}",
+                    f"Cbus bus 0 {cap_pf * 1e-12:.9g}",
+                    f"Vstep in 0 PWL(0 0 10u 0 10u+1n {vdd:.9g} 500u {vdd:.9g})",
+                    f"Rin in bus {r_ohm:.9g}",
+                    ".tran 0.05u 500u 0 0.05u"]
+            ok, wf, log = _ngspice_run(f"i2c_rise_{n}", deck, ["v(bus)"])
+            rise_ns = None
+            source = "analytical_rc_rise_0.8473RC"
+            waveforms = None
+            if ok and wf:
+                ts, vs = wf["time"], wf["signals"]["v(bus)"]
+                lo, hi = 0.3 * vdd, 0.7 * vdd
+                t_lo = next((t for t, v in zip(ts, vs) if v >= lo), None)
+                t_hi = next((t for t, v in zip(ts, vs) if v >= hi), None)
+                if t_lo is not None and t_hi is not None:
+                    rise_ns = (t_hi - t_lo) * 1e9
+                source = "ngspice"
+                waveforms = {"time_us": [round(t * 1e6, 5) for t in ts],
+                             "v_bus": [round(v, 5) for v in vs]}
+            else:
+                # Analytical RC step response curve for dashboard display (same ideal circuit).
+                t_end_us = max(10.0 + 5.0 * tau * 1e6, 20.0)
+                xs_us = [round(t_end_us * i / 80.0, 5) for i in range(81)]
+                vs = [0.0 if x <= 10.0 else round(vdd * (1.0 - math.exp(-((x - 10.0) * 1e-6) / tau)), 5) for x in xs_us]
+                waveforms = {"time_us": xs_us, "v_bus": vs}
+            sim_rows.append({"net": n, "pullup_ref": r_ref, "pullup_ohm": r_ohm, "bus_capacitance_pf": cap_pf,
+                             "vdd_v": vdd, "limit_rise_time_ns": max_rise_ns,
+                             "analytical_rise_time_ns": round(analytical_ns, 2),
+                             "simulated_rise_time_ns": round(rise_ns, 2) if rise_ns is not None else None,
+                             "rise_time_ns": round(rise_ns if rise_ns is not None else analytical_ns, 2),
+                             "source": source, "waveforms": waveforms,
+                             "state": "REVIEW" if (rise_ns if rise_ns is not None else analytical_ns) > max_rise_ns else "OK",
+                             "note": (log if not ok else "")})
+            if (rise_ns if rise_ns is not None else analytical_ns) > max_rise_ns:
+                findings.append({"protocol": "I2C", "kind": "rise_time_exceeds_limit", "net": n,
+                                 "detail": f"Estimated I2C rise time {round(rise_ns if rise_ns is not None else analytical_ns, 1)} ns exceeds {max_rise_ns:g} ns for {speed_hz:g} Hz.",
+                                 "severity": "WARNING"})
+        buses["I2C"]["simulation"] = sim_rows
+        buses["I2C"]["simulated"] = any(r.get("source") == "ngspice" for r in sim_rows)
     spi_nets = find("SCK", "SCLK", "MOSI", "MISO", "NSS", "CS", "_SS")
     if spi_nets:
         buses["SPI"] = {"nets": spi_nets}
@@ -1019,12 +1208,26 @@ def protocol_audit(job: dict, inputs: dict | None = None) -> dict:
     if not buses:
         return _out(NOT_APPLICABLE, "No I2C, SPI or UART nets were found by name in the schematic IR.",
                     buses={}, findings=[], tested=False,
-                    assumptions=["Only static topology is checked; no firmware or electrical runtime test is run."])
+                    assumptions=["Only topology and optional I2C rise-time simulation are checked; no firmware is run."])
+    i2c_sim = (buses.get("I2C") or {}).get("simulation") or []
+    i2c_sim_ran = any(r.get("source") == "ngspice" for r in i2c_sim)
+    i2c_est = any(r.get("rise_time_ns") is not None for r in i2c_sim)
     state = "REVIEW" if findings else ESTIMATED
-    return _out(state, f"{len(buses)} protocol bus group(s) inspected statically; {len(findings)} review item(s). Runtime is NOT_TESTED.",
-                buses=buses, findings=findings, voltage_domains=voltage_map, runtime_tested=False,
+    runtime_tested = i2c_sim_ran
+    msg = f"{len(buses)} protocol bus group(s) inspected; {len(findings)} review item(s)."
+    if i2c_sim_ran:
+        msg += " I2C rise time simulated with ngspice."
+    elif i2c_est:
+        msg += " I2C rise time analytically simulated (ngspice not installed)."
+    else:
+        msg += " Runtime/bus simulation NOT_TESTED (supply bus_capacitance_pf and resistor values)."
+    return _out(state, msg,
+                buses=buses, findings=findings, voltage_domains=voltage_map, runtime_tested=runtime_tested,
+                simulation={"i2c_rise_time": i2c_sim, "ngspice_available": i2c_sim_ran,
+                            "spi_uart_runtime": "NOT_TESTED"},
                 assumptions=["Bus detection uses schematic net names only; custom names are not detected.",
-                             "Checks are static topology (net presence, pull-up symbol presence, chip-select fanout), not bus timing or signal-integrity tests.",
+                             "I2C rise time uses the connected resistor value and declared inputs.bus_capacitance_pf; output is a generated RC testbench with ideal components.",
+                             "SPI/UART checks remain static topology (net presence, chip-select fanout); their protocol timing and firmware are NOT_TESTED.",
                              "Voltage-domain compatibility is only evaluated from supplied voltage_domains."])
 
 
@@ -1043,6 +1246,9 @@ def boot_reset_analysis(job: dict, mcu_data: dict | None = None) -> dict:
     rows = []
     findings = []
     required = (mcu_data or {}).get("requirements") if isinstance(mcu_data, dict) else None
+    vdd = _num((mcu_data or {}).get("vdd_v"), _num(_opt(job, "supply_voltage_v"), 3.3)) or 3.3
+    vih_ratio = _num((mcu_data or {}).get("reset_release_fraction"), 0.7) or 0.7
+    simulated = 0
     for n in sorted(targets):
         members = _pins(nets.get(n))
         parts = []
@@ -1058,7 +1264,55 @@ def boot_reset_analysis(job: dict, mcu_data: dict | None = None) -> dict:
                 parts.append({"kind": "other", "ref": ref, "value": val})
         has_pull = any(p["kind"] == "resistor" for p in parts)
         has_cap = any(p["kind"] == "capacitor" for p in parts)
-        rows.append({"net": n, "pin_count": len(members), "parts": parts[:20], "has_resistor": has_pull, "has_capacitor": has_cap})
+        row = {"net": n, "pin_count": len(members), "parts": parts[:20], "has_resistor": has_pull, "has_capacitor": has_cap,
+               "simulation": None}
+        # Reset RC transient: declare pull-up resistor and capacitor values from the schematic.
+        r_part = next((p for p in parts if p["kind"] == "resistor" and _parse_value(p["value"], "R")), None)
+        c_part = next((p for p in parts if p["kind"] == "capacitor" and _parse_value(p["value"], "C")), None)
+        if r_part and c_part:
+            r_ohm = _parse_value(r_part["value"], "R")
+            c_far = _parse_value(c_part["value"], "C")
+            if r_ohm and c_far and r_ohm > 0 and c_far > 0:
+                tau = r_ohm * c_far
+                t_release = -tau * math.log(1.0 - vih_ratio)
+                deck = [f"Vdd vdd 0 PWL(0 0 1u 0 1u+1n {vdd:.9g} 500u {vdd:.9g})",
+                        f"Rpu vdd rst {r_ohm:.9g}", f"Crst rst 0 {c_far:.9g}",
+                        ".tran 0.05u 500u 0 0.05u"]
+                ok, wf, log = _ngspice_run(f"reset_{n}", deck, ["v(rst)"])
+                sim = {"source": "analytical_rc_reset_1.204RC", "ngspice_available": ok,
+                       "resistor_ref": r_part["ref"], "resistor_ohm": r_ohm,
+                       "capacitor_ref": c_part["ref"], "capacitor_f": c_far, "tau_s": tau,
+                       "vdd_v": vdd, "release_fraction": vih_ratio,
+                       "analytical_release_ms": round(t_release * 1000.0, 4), "waveforms": None}
+                peak = vdd
+                release_ms = t_release * 1000.0
+                if ok and wf:
+                    ts, vs = wf["time"], wf["signals"]["v(rst)"]
+                    thr = vdd * vih_ratio
+                    t_cross = next((t for t, v in zip(ts, vs) if v >= thr), None)
+                    if t_cross is not None:
+                        release_ms = t_cross * 1000.0
+                    peak = max(vs)
+                    simulated += 1
+                    sim.update({"source": "ngspice", "release_ms": round(release_ms, 4),
+                                "peak_v": round(peak, 4),
+                                "waveforms": {"time_ms": [round(t * 1000.0, 4) for t in ts],
+                                              "v_reset": [round(v, 5) for v in vs]}})
+                else:
+                    t_end_ms = max(5.0 * tau * 1000.0, 0.01)
+                    xs_ms = [round(t_end_ms * i / 80.0, 5) for i in range(81)]
+                    vs = [round(vdd * (1.0 - math.exp(-((x * 1e-3) / tau))), 5) for x in xs_ms]
+                    sim.update({"release_ms": round(release_ms, 4), "note": log or "ngspice not installed; analytical RC used",
+                                "waveforms": {"time_ms": xs_ms, "v_reset": vs}})
+                if c_part:
+                    sim["estimated_delay_ms"] = sim["release_ms"]
+                row["simulation"] = sim
+                req_delay = _num((mcu_data or {}).get("min_reset_hold_ms"), None)
+                if req_delay is not None and release_ms < req_delay:
+                    findings.append({"net": n, "kind": "reset_too_short",
+                                     "detail": f"Reset release at {release_ms:.3f} ms is shorter than required {req_delay:g} ms.",
+                                     "severity": "ERROR"})
+        rows.append(row)
         if len(members) < 2:
             findings.append({"net": n, "kind": "single_pin_net", "detail": f"{n} connects to fewer than 2 pins; check the reset/boot circuit.",
                              "severity": "WARNING"})
@@ -1069,12 +1323,16 @@ def boot_reset_analysis(job: dict, mcu_data: dict | None = None) -> dict:
                     findings.append({"net": n, "kind": "missing_pull", "detail": f"MCU data requires a pull network on {n}.", "severity": "ERROR"})
             if req.get("requires_capacitor") and not has_cap:
                 findings.append({"net": n, "kind": "missing_capacitor", "detail": f"MCU data requires a capacitor on {n}.", "severity": "WARNING"})
-    state = "REVIEW" if any(f["severity"] == "ERROR" for f in findings) else ESTIMATED
-    return _out(state, f"{len(rows)} reset/boot net(s) inspected; {len(findings)} review item(s).",
+    state = "REVIEW" if any(f["severity"] == "ERROR" for f in findings) else (SIMULATED if simulated else ESTIMATED)
+    timing_simulated = sum(1 for r in rows if r.get("simulation"))
+    return _out(state, f"{len(rows)} reset/boot net(s) inspected; {len(findings)} review item(s)."
+                + (f" {simulated} reset RC transient(s) simulated with ngspice." if simulated else
+                   (f" {timing_simulated} reset RC transient(s) analytically estimated (ngspice not installed)." if timing_simulated else " Reset timing NOT_TESTED (needs resistor and capacitor values).")),
                 nets=rows, findings=findings, mcu_data_supplied=bool(mcu_data),
-                assumptions=["Inspections are static from schematic nets and symbol values.",
-                             "Boot strap polarity, reset timing and MCU requirements are checked only when authoritative mcu_data is supplied.",
-                             "Static inspection cannot confirm startup behaviour."])
+                simulation={"ngspice_available": simulated > 0, "reset_rc_transients": timing_simulated, "boot_strap_runtime": "NOT_TESTED"},
+                assumptions=["Reset timing simulates a generated pull-up R + capacitor C RC circuit with ideal step VDD; boot strap polarity is not simulated.",
+                             "Release time is measured from VDD step to reset_release_fraction * VDD (default 0.7).",
+                             "MCU requirements (required net type or min_reset_hold_ms) are checked only when authoritative mcu_data is supplied."])
 
 
 # ------------------------------------------------------------------ F44 power distribution heatmap

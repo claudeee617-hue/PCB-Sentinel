@@ -490,14 +490,156 @@ def component_3d(job: dict) -> dict:
     fps = [f for f in (board.get("footprints") or []) if isinstance(f, dict)]
     if not fps:
         return _blocked("No footprints in the board IR, so 3D component positions are unavailable.")
-    items = [{"ref": f.get("ref"), "value": f.get("value"), "fp_name": f.get("fp_name"), "x": f.get("x"), "y": f.get("y"),
-              "rot": f.get("rot"), "side": f.get("side") or f.get("layer"),
-              "models": [{"path": m.get("path"), "exists": m.get("exists")} for m in (f.get("models") or [])]} for f in fps]
+    pads = [p for p in (board.get("pads") or []) if isinstance(p, dict)]
+    items = []
+    for f in fps:
+        ref = f.get("ref")
+        ref_pads = [p for p in pads if str(p.get("ref")) == str(ref)]
+        xs = [float(p["x"]) for p in ref_pads if isinstance(p.get("x"), (int, float))]
+        ys = [float(p["y"]) for p in ref_pads if isinstance(p.get("y"), (int, float))]
+        if xs and ys:
+            bw = max(max(xs) - min(xs), 1.2) + 1.0
+            bh = max(max(ys) - min(ys), 1.2) + 1.0
+        else:
+            bw = bh = 2.0
+        is_ic = str(ref or "").upper().startswith(("U", "IC", "Q")) or len(ref_pads) >= 5
+        items.append({"ref": ref, "value": f.get("value"), "fp_name": f.get("fp_name"), "x": f.get("x"), "y": f.get("y"),
+                      "rot": f.get("rot"), "side": f.get("side") or f.get("layer"),
+                      "bbox_mm": [round(min(xs) - 0.5, 3), round(min(ys) - 0.5, 3), round(bw, 3), round(bh, 3)] if xs and ys else None,
+                      "height_mm": 1.6 if is_ic else 0.6,
+                      "pin_count": len(ref_pads),
+                      "models": [{"path": m.get("path"), "exists": m.get("exists")} for m in (f.get("models") or [])]})
     with_model = [i for i in items if i["models"]]
+    bbox = board.get("outline_bbox")
     return {"state": "ANALYTICALLY_ESTIMATED" if with_model else "NO_3D_MODELS",
-            "message": f"{len(items)} footprint(s); {len(with_model)} have a referenced 3D model. Bounding-box preview only, not exact mesh geometry.",
+            "message": f"{len(items)} footprint(s); {len(with_model)} have a referenced 3D model. Interactive bounding-box preview; not exact STEP/WRL mesh geometry.",
             "components": items, "with_model": len(with_model),
-            "assumptions": ["Positions and model references come from parsed board data. Exact STEP/WRL mesh geometry is not rendered here."]}
+            "board": {"outline_bbox": bbox if isinstance(bbox, (list, tuple)) and len(bbox) == 4 else None,
+                      "thickness_mm": board.get("thickness") or 1.6, "copper_layers": board.get("copper_layers") or []},
+            "assumptions": ["Positions, pad-based bounding boxes and model references come from parsed board data; heights are display estimates (1.6 mm for ICs, 0.6 mm for other parts), not measured component heights.",
+                            "Exact STEP/WRL mesh geometry is not parsed or rendered."]}
+
+
+# ------------------------------------------------------------------ P1 net explorer
+def net_explorer(job: dict, net: str = "") -> dict:
+    """P1.2: collect all geometry and schematic connections for one net."""
+    board = _board(job)
+    sch = _schematic(job)
+    net = str(net or "").strip()
+    if not board and not sch:
+        return _blocked("No board or schematic IR, so nets cannot be explored.")
+    all_nets = set(str(n) for n in (board.get("nets") or []) if n)
+    all_nets.update(str(n) for n in (sch.get("nets") or {}).keys() if n)
+    if not net:
+        return {"state": "NEEDS_NET", "message": "Pick a net to explore its pads, tracks, vias, zones and schematic connections.",
+                "available_nets": sorted(all_nets)[:400], "advisory_only": True}
+    tracks = [t for t in (board.get("tracks") or []) if isinstance(t, dict) and str(t.get("net") or "") == net]
+    vias = [v for v in (board.get("vias") or []) if isinstance(v, dict) and str(v.get("net") or "") == net]
+    pads = [p for p in (board.get("pads") or []) if isinstance(p, dict) and str(p.get("net") or "") == net]
+    zones = [z for z in (board.get("zones") or []) if isinstance(z, dict) and str(z.get("net") or "") == net]
+    raw_members = (sch.get("nets") or {}).get(net)
+    sch_members = [str(v) for v in (raw_members if isinstance(raw_members, (list, tuple, set)) else ([raw_members] if raw_members is not None else []))]
+    if not (tracks or vias or pads or zones or sch_members):
+        return {"state": "NOT_FOUND", "message": f"Net '{net}' has no geometry or schematic connections in the parsed IR.",
+                "net": net, "available_nets": sorted(all_nets)[:400], "advisory_only": True}
+    length = 0.0
+    layer_counts: dict[str, int] = {}
+    for t in tracks:
+        layer = str(t.get("layer") or "unknown")
+        layer_counts[layer] = layer_counts.get(layer, 0) + 1
+        pts = t.get("pts") or []
+        for a, b in zip(pts, pts[1:]):
+            try:
+                length += _dist((float(a[0]), float(a[1])), (float(b[0]), float(b[1])))
+            except (TypeError, ValueError, IndexError):
+                continue
+    xs: list[float] = []
+    ys: list[float] = []
+    for p in pads + vias:
+        if isinstance(p.get("x"), (int, float)) and isinstance(p.get("y"), (int, float)):
+            xs.append(float(p["x"])); ys.append(float(p["y"]))
+    for t in tracks:
+        for pt in t.get("pts") or []:
+            try:
+                xs.append(float(pt[0])); ys.append(float(pt[1]))
+            except (TypeError, ValueError, IndexError):
+                continue
+    bbox = [round(min(xs) - 1.0, 3), round(min(ys) - 1.0, 3), round(max(xs) + 1.0, 3), round(max(ys) + 1.0, 3)] if xs and ys else board.get("outline_bbox")
+    return {"state": "OK", "message": f"Net '{net}': {len(pads)} pad(s), {len(tracks)} track segment(s), {len(vias)} via(s), {len(zones)} zone(s), {len(sch_members)} schematic pin(s).",
+            "net": net, "summary": {"pads": len(pads), "tracks": len(tracks), "vias": len(vias), "zones": len(zones),
+                                            "schematic_pins": len(sch_members), "track_length_mm": round(length, 3),
+                                            "layers": layer_counts},
+            "pads": pads[:400], "tracks": tracks[:800], "vias": vias[:400], "zones": zones[:100],
+            "schematic_connections": sch_members[:400], "highlight_bbox": bbox,
+            "board_outline_bbox": board.get("outline_bbox"),
+            "available_nets": sorted(all_nets)[:400], "advisory_only": True,
+            "assumptions": ["Geometry comes from parsed IR. Schematic connections are pin tags (ref.pin)."]}
+
+
+# ------------------------------------------------------------------ P1 BOM/datasheet assistant (local only)
+def bom_assistant(job: dict, metadata: dict | None = None) -> dict:
+    """P1.6: local BOM enrichment and supplied-metadata comparison. No PDF parsing or network calls."""
+    ir = (job or {}).get("ir_summary") or {}
+    bom = [b for b in (ir.get("bom") or []) if isinstance(b, dict)]
+    sch = _schematic(job)
+    board = _board(job)
+    symbols = {str(s.get("ref")): s for s in (sch.get("symbols") or []) if isinstance(s, dict)}
+    fps = {str(f.get("ref")): f for f in (board.get("footprints") or []) if isinstance(f, dict)}
+    pads = [p for p in (board.get("pads") or []) if isinstance(p, dict)]
+    meta = metadata if isinstance(metadata, dict) else {}
+    if not bom:
+        return _blocked("No BOM lines in this run, so the BOM assistant has nothing to inspect.", lines=[], issues=[])
+    lines = []
+    issues = []
+    for i, line in enumerate(bom, 1):
+        refs = [str(r) for r in (line.get("refs") or [])]
+        row = {"line": line.get("line", i), "refs": refs, "qty": line.get("qty") or len(refs),
+               "value": line.get("value") or "", "footprint": line.get("footprint") or "",
+               "mpn": str(line.get("mpn") or "").strip(), "checks": []}
+        if not row["mpn"]:
+            issues.append({"kind": "missing_mpn", "refs": refs, "severity": "WARNING", "detail": "BOM line has no MPN; quote and lifecycle checks stay incomplete."})
+        for ref in refs:
+            sym = symbols.get(ref)
+            fp = fps.get(ref)
+            if not sym:
+                issues.append({"kind": "missing_in_schematic", "ref": ref, "severity": "ERROR", "detail": f"{ref} is in the BOM but not in the parsed schematic symbols."})
+            elif row["value"] and sym.get("value") and str(row["value"]).strip().lower() != str(sym.get("value")).strip().lower():
+                issues.append({"kind": "value_mismatch", "ref": ref, "severity": "ERROR", "detail": f"BOM value '{row['value']}' differs from schematic '{sym.get('value')}'."})
+            if not fp:
+                issues.append({"kind": "missing_on_board", "ref": ref, "severity": "WARNING", "detail": f"{ref} is in the BOM but not in the parsed PCB footprints."})
+            else:
+                if row["footprint"] and fp.get("fp_name") and str(row["footprint"]).split(":")[-1].strip().lower() != str(fp.get("fp_name")).split(":")[-1].strip().lower():
+                    issues.append({"kind": "footprint_mismatch", "ref": ref, "severity": "WARNING", "detail": f"BOM footprint '{row['footprint']}' differs from PCB '{fp.get('fp_name')}'."})
+                md = meta.get(ref) or meta.get(row["mpn"]) or meta.get("*")
+                if isinstance(md, dict):
+                    ref_pads = [p for p in pads if str(p.get("ref")) == ref]
+                    comp = {"ref": ref, "fields": []}
+                    exp_pins = md.get("pin_count")
+                    if exp_pins is not None:
+                        match = int(exp_pins) == len({str(p.get("number")) for p in ref_pads})
+                        comp["fields"].append({"field": "pin_count", "supplied": exp_pins, "board_pads": len({str(p.get("number")) for p in ref_pads}), "state": "OK" if match else "MISMATCH"})
+                        if not match:
+                            issues.append({"kind": "metadata_mismatch", "ref": ref, "severity": "WARNING", "detail": f"Supplied pin_count {exp_pins} differs from {len({str(p.get('number')) for p in ref_pads})} board pads."})
+                    for field in ("package", "footprint"):
+                        if md.get(field):
+                            actual = str(fp.get("fp_name") or "") if fp else ""
+                            match = str(md[field]).lower() in actual.lower() or actual.lower().endswith(str(md[field]).lower())
+                            comp["fields"].append({"field": field, "supplied": md[field], "board": actual, "state": "OK" if match else "REVIEW"})
+                    if md.get("datasheet_revision"):
+                        comp["datasheet_revision"] = md["datasheet_revision"]
+                    if md.get("page"):
+                        comp["datasheet_page"] = md["page"]
+                    row["checks"].append(comp)
+        row["state"] = "OK" if not any(x in ("value_mismatch", "missing_in_schematic") for x in [iss["kind"] for iss in issues if iss.get("ref") in refs]) else "REVIEW"
+        lines.append(row)
+    return {"state": "OK" if not any(x["severity"] == "ERROR" for x in issues) else "REVIEW",
+            "message": f"{len(lines)} BOM line(s) inspected locally; {len(issues)} issue(s); {len(meta)} metadata target(s) supplied.",
+            "lines": lines, "issues": issues, "metadata_supplied": sorted(str(k) for k in meta.keys()),
+            "assumptions": ["Local BOM, schematic and PCB IR only; no supplier lookup, no PDF download and no network call.",
+                            "Datasheet metadata may be supplied by the user as JSON; compare pinout and footprint manually against the actual datasheet PDF."]}
+
+
+# ------------------------------------------------------------------ P1 signal animation enhancements
 
 
 def exploded_assembly(job: dict) -> dict:

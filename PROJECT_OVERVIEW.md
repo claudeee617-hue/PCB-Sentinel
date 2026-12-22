@@ -28,7 +28,8 @@ License: MIT (holder: claudeee617-hue, year 2026)
   (PASS / HOLD / FAIL).
 - Serves a dashboard ("Aurora" UI) built with vanilla TypeScript + Vite, including
   v2 views: Congestion heatmap, Panelization, Routing advisors, Fab tools,
-  Specialist analyses, Insights & docs, Stack/3D/firmware, Reviews & release.
+  Specialist analyses, Insights & docs, Stack/3D/firmware, Reviews & release, plus
+  Net explorer, BOM assistant and 3D viewer (P1 lab additions).
 - Adds v2 local deterministic modules: congestion (F07), panelization (F19),
   ECO draft (F38), insights (F16/F26/F27/F29/F49/F50), toolkit
   (F06/F09/F10/F17/F18/F20-F23/F30-F32/F35-F37/F39-F43/F45/F46/F48),
@@ -85,7 +86,7 @@ Install them with `bash scripts/setup_sandbox_tools.sh` (needs root).
 ```
 .venv/bin/pytest -q
 ```
-Expected: 135 passed, 1 warning (with real tools); 133 passed, 2 skipped (without real tools).
+Expected: 145 passed, 1 warning (with real tools); 143 passed, 2 skipped (without real tools).
 
 ## Status matrix (P0 reliability)
 

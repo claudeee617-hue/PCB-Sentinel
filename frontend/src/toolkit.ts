@@ -84,15 +84,15 @@ export function structureView(): string {
     <div class="tk-grid">
       <div class="card"><h2>Firmware build metadata (F32)</h2>
         <p class="small muted" style="margin-top:-4px">Recorded as supplied; PCB Sentinel does not compile or run firmware.</p>
-        <form id="tk-fw" class="tk-form"><textarea id="tk-fw-json" rows="5">${esc(JSON.stringify({ build_status: "passed", version: "1.0.0", artifacts: ["firmware.bin"] }, null, 2))}</textarea><button class="primary small" type="submit">Record firmware</button></form>
+        <form id="tk-fw" class="tk-form"><textarea id="tk-fw-json" aria-label="Firmware build metadata JSON" rows="5">${esc(JSON.stringify({ build_status: "passed", version: "1.0.0", artifacts: ["firmware.bin"] }, null, 2))}</textarea><button class="primary small" type="submit">Record firmware</button></form>
         <div id="tk-fw-out"></div></div>
       <div class="card"><h2>Hardware-firmware trace (F35)</h2>
         <p class="small muted" style="margin-top:-4px">Map MCU pins to schematic nets (expected JSON object).</p>
-        <form id="tk-ft" class="tk-form"><textarea id="tk-ft-json" rows="5">${esc(JSON.stringify({ "PA0": "LED1", "PA1": "GND" }, null, 2))}</textarea><button class="primary small" type="submit">Trace pin map</button></form>
+        <form id="tk-ft" class="tk-form"><textarea id="tk-ft-json" aria-label="Firmware pin map JSON" rows="5">${esc(JSON.stringify({ "PA0": "LED1", "PA1": "GND" }, null, 2))}</textarea><button class="primary small" type="submit">Trace pin map</button></form>
         <div id="tk-ft-out"></div></div>
       <div class="card"><h2>Voice / text command (F30)</h2>
         <p class="small muted" style="margin-top:-4px">Local text command; no audio is stored or uploaded. Speech, if used, comes from the browser itself.</p>
-        <form id="tk-voice" class="tk-form"><input id="tk-voice-text" placeholder="search GND" /><button class="primary small" type="submit">Run command</button></form>
+        <form id="tk-voice" class="tk-form"><input id="tk-voice-text" aria-label="Local command text" placeholder="search GND" /><button class="primary small" type="submit">Run command</button></form>
         <div id="tk-voice-out"></div></div>
     </div>`;
 }
@@ -139,7 +139,7 @@ export function collabView(): string {
         </form></div>
       <div class="card"><h2>Alternative comparison (F22)</h2>
         <p class="small muted" style="margin-top:-4px">Compares supplied fields only. Never auto-substitutes.</p>
-        <form id="tk-alt-form" class="tk-form"><textarea id="tk-alt-json" rows="8">${esc(JSON.stringify({ target: { mpn: "RC0603-10K", package: "0603", footprint: "R_0603", value: "10k" }, candidates: [{ mpn: "RC0603-10K-1%", package: "0603", footprint: "R_0603", value: "10k" }] }, null, 2))}</textarea><button class="primary small" type="submit">Compare</button></form>
+        <form id="tk-alt-form" class="tk-form"><textarea id="tk-alt-json" aria-label="Alternative comparison JSON" rows="8">${esc(JSON.stringify({ target: { mpn: "RC0603-10K", package: "0603", footprint: "R_0603", value: "10k" }, candidates: [{ mpn: "RC0603-10K-1%", package: "0603", footprint: "R_0603", value: "10k" }] }, null, 2))}</textarea><button class="primary small" type="submit">Compare</button></form>
         <div id="tk-alt-out"></div></div>
     </div>
     <div class="tk-grid">

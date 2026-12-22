@@ -73,11 +73,13 @@ function profilesHtml(): string {
     <td><b>${esc(name)}</b>${builtIn.includes(name) ? ` <span class="badge b-PASS">built-in</span>` : ` <span class="badge b-WARNING">custom</span>`}</td>
     <td>${esc(mfr[name].name || "")}</td><td class="mono">${esc(mfr[name].version || "")}</td>
     <td class="mono small">${esc(num(mfr[name].min_track))} / ${esc(num(mfr[name].min_clearance))} / ${esc(num(mfr[name].min_drill))}</td>
+    <td class="small">${esc(String(mfr[name].source || mfr[name].source_url || "user-supplied"))}<div class="muted">${esc(String(mfr[name].source_date || mfr[name].revision || ""))}</div></td>
     <td>${builtIn.includes(name) ? `<span class="muted small">protected</span>` : `<button class="ghost small" data-delprofile="${esc(name)}">Delete</button>`}</td></tr>`).join("");
   return `
     <div class="card"><h2>Manufacturer profiles</h2>
-      <p class="small muted" style="margin-top:-4px">F16 local profile manager. Built-in limits come from cited sources and cannot be overwritten or deleted. Custom profiles store source/revision with their limits.</p>
-      <div class="p2-tablewrap"><table><tr><th>Key</th><th>Name</th><th>Version</th><th>track / clearance / drill (mm)</th><th></th></tr>${rows}</table></div>
+      <p class="small muted" style="margin-top:-4px">F16 local profile manager. Built-in limits carry a source and date per profile (also field_sources in the JSON), and cannot be overwritten or deleted. Conservative or inherited values are marked in source_notes and field_sources. Custom profiles store source/revision with their limits.</p>
+      <div class="p2-tablewrap"><table><tr><th>Key</th><th>Name</th><th>Version</th><th>track / clearance / drill (mm)</th><th>Source / date</th><th></th></tr>${rows}</table></div>
+      <details class="small muted" style="margin-top:8px"><summary style="cursor:pointer">Built-in profile source notes</summary><ul style="margin:6px 0 0 16px">${Object.keys(mfr).filter((n) => builtIn.includes(n)).map((n) => `<li><b>${esc(n)}</b>: ${esc(mfr[n].source_notes || mfr[n].source || "no source note")}</li>`).join("")}</ul></details>
     </div>
     <div class="card"><h2>Add or update a custom profile</h2>
       <form id="prof-form" class="tk-form">
