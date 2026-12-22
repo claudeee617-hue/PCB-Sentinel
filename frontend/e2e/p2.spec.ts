@@ -27,7 +27,40 @@ async function openProject(page: any, pid: string) {
   await expect(page.locator('[data-nav="compare"]')).toBeEnabled();
 }
 
+async function expectFloatingControlsSeparated(page: any) {
+  const layout = await page.evaluate(() => {
+    const tool = document.querySelector("#ps-toolchain-trigger") as HTMLElement | null;
+    const ask = document.querySelector("#p2-fab") as HTMLElement | null;
+    const drawer = document.querySelector(".p2-drawer") as HTMLElement | null;
+    if (!tool || !ask || !drawer) return null;
+    const a = tool.getBoundingClientRect();
+    const b = ask.getBoundingClientRect();
+    const overlap = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return {
+      overlap,
+      askReceivesPointer: !!hit && ask.contains(hit),
+      toolZ: Number.parseInt(getComputedStyle(document.querySelector("#ps-toolchain-live")!).zIndex, 10),
+      drawerZ: Number.parseInt(getComputedStyle(drawer).zIndex, 10),
+    };
+  });
+  expect(layout).not.toBeNull();
+  expect(layout.overlap).toBe(false);
+  expect(layout.askReceivesPointer).toBe(true);
+  expect(layout.toolZ).toBeLessThan(layout.drawerZ);
+}
+
 test.describe("P2 dashboard", () => {
+  test("sidebar navigation has distinct color accents and its own scroll area", async ({ page }) => {
+    await page.goto("/");
+    const nav = page.locator(".side-nav .navbtn");
+    await expect(nav).toHaveCount(24);
+    const accents = await nav.evaluateAll((items) => items.map((item) => (item as HTMLElement).style.getPropertyValue("--nav-color")));
+    expect(new Set(accents).size).toBeGreaterThanOrEqual(20);
+    await expect(page.locator(".side-nav")).toHaveCSS("overflow-y", "auto");
+  });
+
+
   test("compare view: identical runs show no change, swap works, JSON downloads", async ({ page, request }) => {
     const { pid, jobs } = await importAndRun(request);
     const errors: string[] = [];
@@ -75,6 +108,7 @@ test.describe("P2 dashboard", () => {
     await openProject(page, pid);
     const fab = page.getByRole("button", { name: /Open Ask Sentinel/i });
     await expect(fab).toBeVisible();
+    await expectFloatingControlsSeparated(page);
     await fab.click();
     const dlg = page.getByRole("dialog", { name: "Ask Sentinel" });
     await expect(dlg).toBeVisible();
@@ -92,6 +126,7 @@ test.describe("P2 dashboard", () => {
     await page.route(`**/api/jobs/${jobs[0]}/assistant`, (r: any) =>
       r.fulfill({ json: { answer: `Blocking: [${fid}] fails.`, references: [fid], uncertainty: "Based only on this run.", source: "local", disclaimer: "x" } }));
     await openProject(page, pid);
+    await expectFloatingControlsSeparated(page);
     await page.getByRole("button", { name: /Open Ask Sentinel/i }).click();
     await page.getByRole("button", { name: "Why is this HOLD?" }).click();
     const chip = page.locator(".p2-fid", { hasText: fid }).first();
@@ -124,6 +159,7 @@ test.describe("P2 dashboard", () => {
     await openProject(page, pid);
     await page.locator('[data-nav="compare"]').click();
     await expect(page.locator(".p2-verdict")).toBeVisible();
+    await expectFloatingControlsSeparated(page);
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(over).toBeLessThanOrEqual(1);
     await page.getByRole("button", { name: /Open Ask Sentinel/i }).click();

@@ -7,6 +7,33 @@ import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapte
 import { initPanel, panelView, bindPanel } from "./panel";
 import { initPalette } from "./palette";
 
+const VIEWS = [
+  ["import", "Import project"],
+  ["project", "Project & run"],
+  ["live", "Live run"],
+  ["results", "Results & repair"],
+  ["board", "PCB viewer"],
+  ["nets", "Net explorer"],
+  ["viewer3d", "3D viewer"],
+  ["heatmap", "Congestion heatmap"],
+  ["manufacturing", "Gerber & drill"],
+  ["panel", "Panelization"],
+  ["assembly", "BOM & placement"],
+  ["bomassist", "BOM assistant"],
+  ["datasheets", "Datasheet PDF"],
+  ["simulation", "Simulation"],
+  ["testbench", "SPICE testbench"],
+  ["advisors", "Routing advisors"],
+  ["fabtools", "Fab tools"],
+  ["specialists", "Specialist analyses"],
+  ["insights", "Insights & docs"],
+  ["structure", "Stack, 3D & firmware"],
+  ["collab", "Reviews & release"],
+  ["compare", "Compare runs"],
+  ["history", "Project history"],
+  ["reports", "Reports"],
+];
+
 installAuthedDownloads();
 initPalette(() => [
   ...VIEWS.map(([id, label]) => ({
@@ -118,32 +145,16 @@ const $ = (sel: string) => document.querySelector(sel) as HTMLElement | null;
 const $$ = (sel: string) => Array.from(document.querySelectorAll(sel)) as HTMLElement[];
 const view = () => S.view;
 
-const VIEWS = [
-  ["import", "Import project"],
-  ["project", "Project & run"],
-  ["live", "Live run"],
-  ["results", "Results & repair"],
-  ["board", "PCB viewer"],
-  ["nets", "Net explorer"],
-  ["viewer3d", "3D viewer"],
-  ["heatmap", "Congestion heatmap"],
-  ["manufacturing", "Gerber & drill"],
-  ["panel", "Panelization"],
-  ["assembly", "BOM & placement"],
-  ["bomassist", "BOM assistant"],
-  ["datasheets", "Datasheet PDF"],
-  ["simulation", "Simulation"],
-  ["testbench", "SPICE testbench"],
-  ["advisors", "Routing advisors"],
-  ["fabtools", "Fab tools"],
-  ["specialists", "Specialist analyses"],
-  ["insights", "Insights & docs"],
-  ["structure", "Stack, 3D & firmware"],
-  ["collab", "Reviews & release"],
-  ["compare", "Compare runs"],
-  ["history", "Project history"],
-  ["reports", "Reports"],
-];
+const NAV_COLORS: Record<string, string> = {
+  import: "#22d3ee", project: "#38bdf8", live: "#34d399",
+  results: "#fb7185", board: "#60a5fa", nets: "#a78bfa",
+  viewer3d: "#818cf8", heatmap: "#e879f9", manufacturing: "#fbbf24",
+  panel: "#fb923c", assembly: "#a3e635", bomassist: "#2dd4bf",
+  datasheets: "#93c5fd", simulation: "#c084fc", testbench: "#f472b6",
+  advisors: "#f59e0b", fabtools: "#f97316", specialists: "#d946ef",
+  insights: "#4ade80", structure: "#0284c7", collab: "#0f766e",
+  compare: "#6366f1", history: "#94a3b8", reports: "#0ea5e9",
+};
 
 function needsJob(v: string) {
   return ["live", "results", "board", "nets", "viewer3d", "manufacturing", "assembly", "simulation", "reports", "compare", "bomassist", "testbench", "datasheets", "panel", "heatmap", "advisors", "fabtools", "specialists", "insights", "structure", "collab"].includes(v) || (v === "history" && !S.project);
@@ -959,7 +970,10 @@ function render() {
     case "history": mainHtml = historyView(); break;
     default: mainHtml = importView();
   }
-  const navBtn = ([id, label]: string[]) => `<button class="navbtn ${S.view === id ? "active" : ""}" data-nav="${id}" aria-label="${esc(label)}" ${S.view === id ? 'aria-current="page"' : ""} ${needsJob(id) && !S.jobId ? "disabled" : ""}>${icon(id)}<span class="lbl">${label}</span>${id === "results" && S.findings.length ? `<span class="navpill" aria-label="${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length} open findings">${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length}</span>` : ""}</button>`;
+  const navBtn = ([id, label]: string[]) => {
+    const accent = NAV_COLORS[id] || "#67e8f9";
+    return `<button class="navbtn ${S.view === id ? "active" : ""}" data-nav="${id}" style="--nav-color:${accent}" aria-label="${esc(label)}" ${S.view === id ? 'aria-current="page"' : ""} ${needsJob(id) && !S.jobId ? "disabled" : ""}>${icon(id)}<span class="lbl">${label}</span>${id === "results" && S.findings.length ? `<span class="navpill" aria-label="${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length} open findings">${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length}</span>` : ""}</button>`;
+  };
   const nav = `<div class="nav-group">Workspace</div>${VIEWS.slice(0, 3).map(navBtn).join("")}<div class="nav-group">Analysis</div>${VIEWS.slice(3).map(navBtn).join("")}`;
   const tc = S.toolchain || {};
   const toolChips = ["kicad-cli", "ngspice"].map((k) => {
@@ -974,7 +988,7 @@ function render() {
   app.innerHTML = `<div class="sidebar">\n      <div class="brand">${LOGO}
       <div class="logo">PCB <span>Sentinel</span><small>verification cockpit &middot; v${esc(S.toolchain?.version || "1.4.0")}</small></div></div>
       <div class="tagline">Verify what can be verified in software. Never hide an untested condition.</div>
-      ${nav}
+      <nav class="side-nav" aria-label="Primary navigation">${nav}</nav>
       <div class="side-foot"><span class="dot"></span>Local-first &middot; files stay here<br>No fake PASS. No 100% guarantee.</div>
     </div>
     <div class="main" id="mainwrap">${topbar}<div class="content view-enter" id="main">${mainHtml}</div></div>`;

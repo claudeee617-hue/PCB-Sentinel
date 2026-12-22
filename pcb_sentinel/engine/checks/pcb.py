@@ -16,6 +16,23 @@ from .base import (
 )
 
 
+def native_drc_schema_issue(data) -> str:
+    """Reject unknown report shapes rather than silently treating them as zero violations."""
+    if not isinstance(data, dict):
+        return "DRC JSON report root is not an object."
+    for key in ("violations", "unconnected_items", "schematic_parity"):
+        records = data.get(key)
+        if not isinstance(records, list):
+            return f"DRC JSON report is missing the required {key} array."
+        for index, record in enumerate(records):
+            if not isinstance(record, dict):
+                return f"DRC JSON {key} entry {index} is not a violation object."
+            for field, expected in (("type", str), ("description", str), ("severity", str), ("items", list)):
+                if not isinstance(record.get(field), expected):
+                    return f"DRC JSON {key} entry {index} is missing a valid {field} field."
+    return ""
+
+
 @register
 class PcbParseCheck(Check):
     id = "pcb_parse"
@@ -100,6 +117,15 @@ class NativeDrcCheck(Check):
             return self.result(BLOCKED, [finding(self.id, "Native DRC report could not be parsed", state=BLOCKED,
                                                  severity=WARNING, category="pcb", explanation=str(e), evidence=out)],
                                "DRC report parse error")
+        schema_issue = native_drc_schema_issue(data)
+        if schema_issue:
+            return self.result(BLOCKED, [finding(
+                self.id, "Native DRC report schema is not recognized", state=BLOCKED,
+                severity=WARNING, category="pcb", explanation=schema_issue,
+                why_it_matters="An unknown native report format must not be interpreted as zero DRC or connectivity violations.",
+                evidence=out, confidence="high",
+            )], "DRC report schema compatibility is BLOCKED",
+               metrics={"tool_state": "BLOCKED", "reason": schema_issue})
         findings: list[Finding] = []
         for key, label in (("violations", "DRC"), ("unconnected_items", "DRC unconnected"), ("schematic_parity", "DRC parity")):
             for v in data.get(key, []) or []:

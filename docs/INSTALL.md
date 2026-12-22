@@ -6,8 +6,7 @@
 - Node.js/npm for building the dashboard
 - Optional external tools:
   - `ngspice` for real passive-circuit simulation
-  - `kicad-cli` 8+ for native ERC/DRC (KiCad 9 recommended; KiCad 7 lacks
-    `pcb drc`/`sch erc` and is reported `BLOCKED`)
+  - `kicad-cli` for native ERC/DRC and export commands. PCB Sentinel probes each required command independently; missing commands are reported `BLOCKED` without rejecting the installed KiCad version or disabling internal checks.
 
 ## Local install
 
@@ -68,6 +67,50 @@ npm run dev   # :3000, proxies /api to :8000
 ```
 
 Data directory: `./data` by default (`PCB_SENTINEL_DATA`).
+
+## Windows host toolchain (version-agnostic KiCad + ngspice)
+
+PCB Sentinel runs locally on Windows; Docker and administrator rights are not required. Use **Windows PowerShell 5.1** (the built-in powershell.exe), opened at the repository root.
+
+First prepare the Python environment and build the dashboard:
+
+~~~powershell
+if (!(Test-Path .\.venv\Scripts\python.exe)) {
+    py -3 -m venv .venv
+}
+.\.venv\Scripts\python.exe -c "import sys; print(sys.version); assert sys.version_info >= (3, 11), 'Python 3.11+ is required'"
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+
+Push-Location .\frontend
+npm ci
+npm run build
+Pop-Location
+~~~
+
+Python 3.11+ and Node.js/npm are prerequisites. The project virtual environment is also used by the setup helper to unpack the verified ngspice archive when needed.
+
+Then run the automatic KiCad CLI + ngspice setup:
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows_toolchain.ps1
+~~~
+
+The setup helper prints the detected executable paths and runs pcb-sentinel doctor when setup succeeds.
+
+The helper:
+- Accepts any KiCad major/minor/patch release when its kicad-cli.exe version command runs and reports a version. It discovers versioned Program Files and per-user folders dynamically, reads the Windows uninstall registry InstallLocation and DisplayIcon (including custom locations), checks PATH, and selects the newest detected version. There is no hard-coded 10.0.x allowlist.
+- Does not silently download or execute KiCad's large vendor installer. If no working KiCad CLI is found, it opens the official [KiCad Windows download page](https://www.kicad.org/download/windows/); install any official release that includes kicad-cli. KiCad CLI is needed for native ERC/DRC and native exports, while PCB Sentinel's internal checks remain usable without it.
+- Accepts any working ngspice version bundled with KiCad or installed on the system. Only when no working ngspice is detected does it download the pinned ngspice 47 fallback, verify its SHA-256, and extract it under the current user's profile.
+- Saves PCB_SENTINEL_KICAD_CLI and PCB_SENTINEL_NGSPICE for the current Windows user and runs pcb-sentinel doctor.
+
+After setup, stop and restart the running pcb-sentinel serve process so it receives the updated environment. In the dashboard, open **Toolchain** and click **Run self-test**.
+
+The KiCad self-test probes schematic ERC and PCB DRC command entry points separately. If a build lacks one command, only that capability is BLOCKED; another available command and the rest of PCB Sentinel continue. A smoke PASS does **not** mean an uploaded design passed ERC or DRC. To test a specific ZIP, import it and run a project verification profile such as **Deep**; inspect the actual native_erc, native_drc, and simulation results.
+
+### KiCad release monitoring
+
+The .github/workflows/kicad-release-watch.yml workflow checks the official KiCad Windows stable-download page and release-notes feed once per day (and can be run manually). When the stable version or latest release/RC announcement changes, it opens a GitHub issue with links and the versions detected. It never upgrades users or blocks an installed version automatically. Scheduled runs activate once this workflow is merged into the repository's default branch.
 
 ## Docker
 

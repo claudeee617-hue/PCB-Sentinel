@@ -1,0 +1,88 @@
+name: Native and Windows Toolchain Validation
+
+on:
+  push:
+    branches:
+      - feat/windows-kicad10-live-toolchain
+  pull_request:
+    paths:
+      - "pcb_sentinel/tools.py"
+      - "pcb_sentinel/api/main.py"
+      - "tests/test_toolchain_selftest.py"
+      - "tests/test_tool_detection.py"
+      - "scripts/setup_windows_toolchain.ps1"
+      - "tests/test_windows_setup_script.py"
+      - "tests/test_kicad_report_schema.py"
+      - ".github/workflows/native-toolchain-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-native-tools:
+    name: Native KiCad 9 + ngspice (root chroot)
+    runs-on: ubuntu-24.04
+    env:
+      PCB_SENTINEL_KICAD_CLI: /usr/local/bin/kicad-cli-9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install ngspice and isolated KiCad CLI
+        run: sudo bash scripts/setup_sandbox_tools.sh
+      - name: Install PCB Sentinel
+        run: python -m pip install -e ".[dev]"
+      - name: Doctor using root chroot
+        run: |
+          sudo env PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9 "$(command -v pcb-sentinel)" doctor | tee /tmp/pcb-sentinel-doctor.json
+          grep -Eq '"version": "9\.' /tmp/pcb-sentinel-doctor.json
+          grep -q 'ngspice-' /tmp/pcb-sentinel-doctor.json
+          ! grep -q 'BLOCKED:' /tmp/pcb-sentinel-doctor.json
+      - name: Run full tests with actual tools
+        run: sudo env PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9 "$(command -v pytest)" -q
+      - name: Run DemoBoard end-to-end (HOLD expected for intentionally defective fixture)
+        run: |
+          set +e
+          sudo env PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9 "$(command -v pcb-sentinel)" verify samples/DemoBoard.zip --profile Deep --out out/native-tools --bundle
+          rc=$?
+          set -e
+          test "$rc" -eq 2 || { echo "expected HOLD exit 2, got $rc"; exit 1; }
+          test -f out/native-tools/report/report.html
+          test -f out/native-tools/result_bundle.zip
+
+  windows-script:
+    name: Windows setup script syntax + path candidates
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse PowerShell setup script with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+            throw "Expected Windows PowerShell 5.1, got $($PSVersionTable.PSVersion)"
+          }
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'scripts/setup_windows_toolchain.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            foreach ($parseError in $errors) {
+              Write-Output ("{0}:{1}: {2} ({3})" -f $parseError.Extent.StartLineNumber, $parseError.Extent.StartColumnNumber, $parseError.Message, $parseError.ErrorId)
+            }
+            exit 1
+          }
+          Write-Output "Windows PowerShell $($PSVersionTable.PSVersion): syntax OK"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Verify version-agnostic KiCad discovery and native capability guards
+        run: pytest -q tests/test_tool_detection.py::test_windows_tool_candidates_cover_release_families_and_ngspice_locations tests/test_tool_detection.py::test_windows_candidate_search_discovers_future_version_directories tests/test_windows_setup_script.py tests/test_toolchain_selftest.py tests/test_kicad_report_schema.py

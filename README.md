@@ -34,16 +34,20 @@ External tools (optional, detected at runtime, never faked):
 
 ```bash
 bash scripts/setup_sandbox_tools.sh        # installs ngspice + isolated KiCad 9.0.3 (/usr/local/bin/kicad-cli-9)
-export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native ERC/DRC (KiCad 8+)
+export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native commands supported by that CLI
 ```
 
 `kicad-cli-9` uses chroot. As root it chroots directly; as a normal user it uses an unprivileged user+mount namespace (`unshare -Urm`). If the wrapper cannot run, `doctor` reports `state: BLOCKED`, `available: false`, and the real error; a missing or broken tool is never reported as available.
 
-- Ubuntu 24.04 ships KiCad 7.0.11, which has **no** `pcb drc` / `sch erc` (added in KiCad 8). The adapter checks the version and reports KiCad 7 as `BLOCKED` with that reason.
+- Some older KiCad builds (for example KiCad 7.0.11) do not expose `pcb drc` / `sch erc`. PCB Sentinel probes each command and marks only missing native capabilities `BLOCKED`; version number alone never blocks the CLI or internal checks.
 - ngspice simulates all extracted passive circuits (RC low/high-pass, RL low-pass, LC low-pass, DC divider) with generated decks; simulation failures and convergence errors are reported as `BLOCKED` with an analytical fallback and error details in the UI.
 
 
 - ngspice simulates extracted RC low-pass circuits; other passive circuits stay analytical estimates on this base branch (see feature branches for wider ngspice coverage).
+
+### Windows toolchain (local Python runtime)
+
+On Windows, any installed KiCad release with a working kicad-cli is eligible for discovery; PCB Sentinel does not block users by major/minor version. The setup helper searches standard and registry-registered custom paths, selects the newest detected CLI, and the Toolchain self-test probes ERC and DRC commands independently. Commands/features missing from a particular build are marked BLOCKED without disabling the rest of the product. A working bundled/system ngspice version is accepted; verified ngspice 47 is installed only when none is found. A daily GitHub Actions release watcher checks KiCad's official stable download version and release announcements, then opens an issue when they change. See [Windows install details](docs/INSTALL.md).
 
 ## Dashboard
 
@@ -134,7 +138,7 @@ Local check that cannot run in this chat: there is no Docker daemon here, so the
 | `pcb_sentinel/api/main.py` | FastAPI API + static dashboard, SSE live run |
 | `pcb_sentinel/cli.py`, `tools.py`, `intake.py`, `ir.py`, `models.py` | CLI, tool discovery/staging, safe ZIP intake, IR |
 | `frontend/` | Vanilla TypeScript + Vite dashboard (`src/`, `index.html`) |
-| `tests/` | pytest suite (145 tests; 2 real-tool tests skip without kicad-cli 8+ / ngspice) |
+| `tests/` | pytest suite; real-tool tests skip only when the required native CLI commands or ngspice are unavailable |
 | `samples/` | `DemoBoard.zip` (intentional defects) and `make_sample.py` generator |
 | `screenshots/` | Dashboard screenshots (`v13_*.png`) |
 
@@ -184,7 +188,7 @@ The **Datasheet PDF** dashboard view extracts candidate values from an uploaded 
 
 - `mask_bridge` covers mask openings vs same-side tracks and filled zone polygons; it does not model pads of the same side beyond the opening-vs-opening web in `mask_sliver`, per-pad mask expansion for vias, or KiCad's full `solder_mask_bridge` rule set. Pad shapes are circle/bounding-rect approximations.
 - Silkscreen text is approximated by per-character boxes (conservative at angles/kerning). Hidden text is skipped. Stroke-font glyph outlines are not parsed.
-- Native ERC/DRC require KiCad 8+; KiCad 7 is `BLOCKED` with a clear reason. `kicad-cli-9` only sees `/tmp`, `/home`, `/mnt` (handled by staging).
+- Native ERC/DRC run when the installed CLI exposes the corresponding commands; missing commands are individually `BLOCKED`, independent of version number. `kicad-cli-9` only sees `/tmp`, `/home`, `/mnt` (handled by staging).
 - Bus entries / complex bus aliases in schematics are not supported (`INCONCLUSIVE`/parity noise possible). Gerber arcs/macros are approximated. 3D collisions use transformed bounding boxes.
 - High-speed impedance/return path/via stub are closed-form heuristics; voltage drop is a 1D estimate and needs `net_currents`.
 - Tier C only supports pad net assignment; constrained rerouting, differential-pair tuning, placement moves and zone refill are manual guidance.
@@ -196,7 +200,7 @@ The **Datasheet PDF** dashboard view extracts candidate values from an uploaded 
 | --- | --- |
 | ZIP intake security + manifest + candidates + non-ASCII + nested folders | Implemented, tested |
 | KiCad schematic parse + connectivity + internal static checks | Implemented, tested |
-| Native ERC/DRC via kicad-cli 8+ | Implemented adapter (staged absolute paths, version gate); real run needs KiCad 9 setup script |
+| Native ERC/DRC via kicad-cli | Implemented adapter with command capability probes, staged absolute paths and report-schema validation; real run requires a working compatible CLI |
 | KiCad PCB parse, route graph, width, clearance, edge, annular, holes, courtyard, vias, zones | Implemented, tested |
 | Gerber + drill parsing, completeness, native vs export comparison | Implemented, tested (arcs/macros approximated) |
 | BOM/placement/3D reconciliation | Implemented, tested (3D bounding-box) |

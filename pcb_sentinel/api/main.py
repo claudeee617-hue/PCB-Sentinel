@@ -46,7 +46,7 @@ from ..models import Job, new_id, now_iso
 from ..parsers import load_project
 from ..security import HourlyLimit, LeaseLimit, build_security_headers, check_request, dir_size_bytes
 from ..store import Store, job_from_dict
-from ..tools import detect_toolchain
+from ..tools import detect_toolchain, run_toolchain_self_test
 
 DATA_DIR = Path(os.environ.get("PCB_SENTINEL_DATA", Path.cwd() / "data")).resolve()
 STORE = Store(DATA_DIR)
@@ -66,6 +66,7 @@ STREAMS = LeaseLimit("PCB_SENTINEL_MAX_STREAMS", 20, "PCB_SENTINEL_MAX_STREAMS_P
 
 
 TESTBENCH_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_TESTBENCHES_PER_HOUR", 120)
+TOOLCHAIN_SELF_TEST_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_TOOLCHAIN_SELF_TESTS_PER_HOUR", 20)
 
 
 DATASHEET_LIMIT = HourlyLimit("PCB_SENTINEL_MAX_DATASHEET_UPLOADS_PER_HOUR", 60)
@@ -173,6 +174,12 @@ def health():
 @app.get("/api/toolchain")
 def toolchain():
     return detect_toolchain()
+
+
+@app.post("/api/toolchain/self-test")
+async def toolchain_self_test():
+    _rate_limited(TOOLCHAIN_SELF_TEST_LIMIT, "toolchain self-tests")
+    return await run_in_threadpool(run_toolchain_self_test)
 
 
 @app.get("/api/queue")
