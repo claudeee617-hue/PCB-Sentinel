@@ -48,6 +48,19 @@ def _is_windows() -> bool:
     return os.name == "nt"
 
 
+WINDOWS_KICAD_MIN_VERSION = (10, 0, 0)
+WINDOWS_KICAD_MAX_VERSION = (10, 0, 9)
+
+
+def _windows_kicad_version_supported(version_text: str) -> bool:
+    """Windows native toolchain requires KiCad CLI 10.0.0 through 10.0.9."""
+    match = re.search(r"(?<![\w.])(10\.0\.\d+)(?![\w.])", version_text or "")
+    if not match:
+        return False
+    version = tuple(int(part) for part in match.group(1).split("."))
+    return WINDOWS_KICAD_MIN_VERSION <= version <= WINDOWS_KICAD_MAX_VERSION
+
+
 def windows_tool_candidates(tool_name: str, environ: dict | None = None) -> list[str]:
     """Return standard Windows install paths, with KiCad 10 preferred.
 
@@ -148,9 +161,17 @@ def detect_toolchain() -> dict:
         ver, err = _probe_version([kicad, "version"], "kicad")
         info.path = kicad
         if ver:
-            info.available = True
             info.version = ver
-            info.state = "AVAILABLE"
+            if _is_windows() and not _windows_kicad_version_supported(ver):
+                info.available = False
+                info.state = "BLOCKED"
+                info.note = (
+                    f"BLOCKED: Windows native verification requires KiCad CLI 10.0.0 through 10.0.9; "
+                    f"detected KiCad {ver} at {kicad}. Install a supported KiCad 10.0.x release."
+                )
+            else:
+                info.available = True
+                info.state = "AVAILABLE"
         else:
             info.available = False
             info.version = ""
