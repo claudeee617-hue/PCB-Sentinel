@@ -71,8 +71,8 @@ cancel flag bound long-running work.
 - Repairs apply only to a working copy, create a transaction and diff, re-run checks for
   regression validation, and can be undone. Rejected repairs do not alter the project.
 - API keys/tokens belong in environment variables or project secrets, never in commits,
-  job files, logs or the browser bundle. The optional assistant does not send project
-  source directories; cloud mode is opt-in.
+  job files, logs or the browser bundle. The optional assistant is local-only and
+  makes no network call; there is no cloud provider mode.
 
 ## Reporting and evidence integrity
 

@@ -84,7 +84,7 @@ Content-Type: application/json
 | --- | --- | --- |
 | GET | `/api/compare?a=<jid>&b=<jid>` | Compare baseline A with candidate B; summary of new/fixed/regressed plus regression flag |
 | GET | `/api/assistant/status` | Whether the optional assistant is enabled and its mode |
-| POST | `/api/jobs/{jid}/assistant` | Ask a question over the job's findings; returns 403 when disabled. Cloud mode requires explicit `PCB_SENTINEL_ASSISTANT` configuration and a key; never send project source files |
+| POST | `/api/jobs/{jid}/assistant` | Ask a question over the job's findings; returns 403 when disabled. Local, offline answers only (no network call, no key) |
 
 ## Maintenance
 

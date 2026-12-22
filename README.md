@@ -217,7 +217,6 @@ PCB Sentinel is local-first: every user runs it on their own machine with their 
 | --- | --- |
 | Using the app, CLI, reports, compare, history | The user (their own computer). Nothing is sent to the author. |
 | Ask Sentinel `local` mode | Free, offline. |
-| Ask Sentinel `cloud` mode | Only the person who sets their own `PCB_SENTINEL_ASSISTANT_API_KEY`. No key is bundled. It is refused unless the server is known to listen on this machine only (so a shared/public host can never spend the owner's key) and is capped at 20 calls/hour (`PCB_SENTINEL_ASSISTANT_MAX_CALLS_PER_HOUR`). |
 | GitHub repo, releases, Actions on a public repo | Free for public repositories. |
 | A public hosted demo | **Costs the host.** Don't expose the Docker image publicly without auth and limits; keep `PCB_SENTINEL_ASSISTANT` unset there. |
 

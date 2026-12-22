@@ -11,9 +11,8 @@ PCB Sentinel is local-first: it runs on your own machine and works on files you 
 - The designs may contain things that identify people (author names in title blocks, comments, supplier part numbers). They are kept as uploaded.
 
 ## What leaves your machine
-- **Nothing by default.** There is no telemetry, analytics, crash reporting, update check, CDN, web font or other third-party request. The dashboard loads only files served by your own server.
-- **Ask Sentinel, `cloud` mode only** (off by default; you must set `PCB_SENTINEL_ASSISTANT=cloud` and your own `PCB_SENTINEL_ASSISTANT_API_KEY`, and confirm each question). It sends the text of your question and a summary of the run to `https://api.anthropic.com/v1/messages`: gate, check names and states, and up to 40 findings with their explanations, component references, net names, observed and expected values, and evidence text. It does not send your design files, the uploaded ZIP or raw Gerber/KiCad data. What Anthropic does with that text is governed by your agreement with Anthropic. The server refuses cloud mode unless it is known to listen only on this machine, and caps it at 20 calls per hour.
-- `local` mode answers from the recorded findings and sends nothing.
+- **Nothing.** The application code makes no outbound network request at all. There is no telemetry, analytics, crash reporting, update check, CDN, web font or other third-party request. The dashboard loads only files served by your own server.
+- **Ask Sentinel** is local-only: it answers from the recorded findings of the run, makes no network call and needs no API key. There is no cloud or paid provider mode.
 - KiCad (`kicad-cli`) and ngspice are run as local programs on your machine.
 
 ## Deleting your data

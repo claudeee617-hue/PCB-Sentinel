@@ -17,7 +17,7 @@ dashboard. The engine never treats software checks as proof that a board will wo
 | `pcb_sentinel/engine/reports.py` | HTML, PDF, JSON and CSV reports plus result bundles |
 | `pcb_sentinel/engine/compare.py` | Compare two runs and detect regressions |
 | `pcb_sentinel/engine/adapters.py` | Honest registry of optional/specialist analyses and what inputs they need |
-| `pcb_sentinel/engine/assistant.py` | Optional local or opt-in cloud Q&A over findings, with evidence references |
+| `pcb_sentinel/engine/assistant.py` | Optional local, offline Q&A over findings, with evidence references |
 | `pcb_sentinel/tools.py` | Detect `kicad-cli` and `ngspice`, validate versions, stage KiCad runs in a scratch directory |
 | `pcb_sentinel/api/main.py` | REST API, SSE progress stream, job queue and static dashboard serving |
 | `pcb_sentinel/security.py` | Loopback default, bearer token, Host/Origin checks, rate limits, data quota |
