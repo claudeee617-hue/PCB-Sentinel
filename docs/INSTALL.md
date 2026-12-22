@@ -6,8 +6,7 @@
 - Node.js/npm for building the dashboard
 - Optional external tools:
   - `ngspice` for real passive-circuit simulation
-  - `kicad-cli` 8+ for native ERC/DRC (KiCad 9 recommended; KiCad 7 lacks
-    `pcb drc`/`sch erc` and is reported `BLOCKED`)
+  - `kicad-cli` for native ERC/DRC and export commands. PCB Sentinel probes each required command independently; missing commands are reported `BLOCKED` without rejecting the installed KiCad version or disabling internal checks.
 
 ## Local install
 
