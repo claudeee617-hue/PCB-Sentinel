@@ -76,7 +76,7 @@ def test_failed_kicad_version_makes_native_checks_blocked_with_reason(sample_zip
         assert "BLOCKED" in explanation and "chroot" in explanation
 
 
-def test_windows_tool_candidates_prefer_kicad_10_and_include_ngspice_install_locations(tmp_path):
+def test_windows_tool_candidates_cover_release_families_and_ngspice_locations(tmp_path):
     from pcb_sentinel.tools import windows_tool_candidates
 
     pf = tmp_path / "Program Files"
@@ -90,15 +90,30 @@ def test_windows_tool_candidates_prefer_kicad_10_and_include_ngspice_install_loc
         "SystemDrive": "C:",
     }
     kicad = windows_tool_candidates("kicad-cli", env)
-    assert kicad[0] == str(pf / "KiCad" / "10.0" / "bin" / "kicad-cli.exe")
-    assert kicad.index(str(pf / "KiCad" / "10.0" / "bin" / "kicad-cli.exe")) < kicad.index(
-        str(pf / "KiCad" / "9.0" / "bin" / "kicad-cli.exe")
+    for version in ("12.0", "11.0", "10.1", "10.0", "9.0", "8.0", "7.0"):
+        assert str(pf / "KiCad" / version / "bin" / "kicad-cli.exe") in kicad
+    assert kicad.index(str(pf / "KiCad" / "11.0" / "bin" / "kicad-cli.exe")) < kicad.index(
+        str(pf / "KiCad" / "10.0" / "bin" / "kicad-cli.exe")
     )
 
     ngspice = windows_tool_candidates("ngspice", env)
     assert str(pf / "KiCad" / "10.0" / "bin" / "ngspice.exe") in ngspice
     assert str(local / "PCB-Sentinel" / "tools" / "ngspice-47" / "Spice64" / "bin" / "ngspice.exe") in ngspice
     assert any(p.lower().endswith(r"spice64\bin\ngspice.exe".lower()) for p in ngspice)
+
+
+def test_windows_candidate_search_discovers_future_version_directories(tmp_path):
+    from pcb_sentinel.tools import windows_tool_candidates
+
+    base = tmp_path / "Program Files" / "KiCad"
+    for version in ("10.0", "12.0", "13.0", "11.0"):
+        (base / version / "bin").mkdir(parents=True)
+    candidates = windows_tool_candidates("kicad-cli", {
+        "ProgramFiles": str(tmp_path / "Program Files"),
+        "ProgramW6432": str(tmp_path / "Program Files"),
+    })
+    assert candidates[0] == str(base / "13.0" / "bin" / "kicad-cli.exe")
+    assert str(base / "12.0" / "bin" / "kicad-cli.exe") in candidates
 
 
 def test_windows_detection_finds_kicad_10_and_ngspice_without_path(tmp_path, monkeypatch):
@@ -137,11 +152,11 @@ def test_windows_explicit_override_wins_and_broken_override_stays_blocked(tmp_pa
     monkeypatch.setenv("PCB_SENTINEL_KICAD_CLI", str(explicit))
     assert tools_mod.detect_toolchain()["kicad-cli"]["version"] == "10.0.5"
 
-    unsupported = _script(tmp_path, "unsupported-kicad-cli.exe", 'echo "9.0.3"\n')
-    monkeypatch.setenv("PCB_SENTINEL_KICAD_CLI", str(unsupported))
-    rejected = tools_mod.detect_toolchain()["kicad-cli"]
-    assert rejected["state"] == "BLOCKED" and rejected["available"] is False
-    assert "10.0.0 through 10.0.9" in rejected["note"]
+    newer = _script(tmp_path, "newer-kicad-cli.exe", 'echo "11.0.0"\n')
+    monkeypatch.setenv("PCB_SENTINEL_KICAD_CLI", str(newer))
+    accepted = tools_mod.detect_toolchain()["kicad-cli"]
+    assert accepted["state"] == "AVAILABLE" and accepted["available"] is True
+    assert accepted["version"] == "11.0.0"
 
     monkeypatch.setenv("PCB_SENTINEL_KICAD_CLI", str(tmp_path / "missing.exe"))
     result = tools_mod.detect_toolchain()["kicad-cli"]
@@ -164,7 +179,7 @@ def test_windows_standard_kicad_10_precedes_older_path_entry(tmp_path, monkeypat
 
     assert tools_mod.detect_toolchain()["kicad-cli"]["version"] == "10.0.9"
 
-def test_windows_requires_kicad_10_0_0_through_10_0_9(tmp_path, monkeypatch):
+def test_windows_version_detection_is_not_major_or_minor_gated(tmp_path, monkeypatch):
     from pcb_sentinel import tools as tools_mod
 
     monkeypatch.setattr(tools_mod, "_is_windows", lambda: True)
@@ -172,30 +187,11 @@ def test_windows_requires_kicad_10_0_0_through_10_0_9(tmp_path, monkeypatch):
     monkeypatch.delenv("PCB_SENTINEL_KICAD_CLI", raising=False)
     monkeypatch.delenv("PCB_SENTINEL_NGSPICE", raising=False)
 
-    for version in ("9.0.3", "10.1.0", "10.0.10", "11.0.0"):
-        candidate = _script(tmp_path, "kicad-" + version.replace(".", "-") + ".exe", f'echo "{version}"\n')
-        monkeypatch.setattr(tools_mod, "windows_tool_candidates", lambda _name, environ=None, path=str(candidate): [path])
-        detected = tools_mod.detect_toolchain()["kicad-cli"]
-        assert detected["available"] is False
-        assert detected["state"] == "BLOCKED"
-        assert detected["version"] == version
-        assert "10.0.0 through 10.0.9" in detected["note"]
-
-
-def test_windows_accepts_every_kicad_10_0_patch_from_zero_through_nine(tmp_path, monkeypatch):
-    from pcb_sentinel import tools as tools_mod
-
-    monkeypatch.setattr(tools_mod, "_is_windows", lambda: True)
-    monkeypatch.setattr(tools_mod.shutil, "which", lambda _name: None)
-    monkeypatch.delenv("PCB_SENTINEL_KICAD_CLI", raising=False)
-    monkeypatch.delenv("PCB_SENTINEL_NGSPICE", raising=False)
-
-    for patch in range(10):
-        version = f"10.0.{patch}"
-        candidate = _script(tmp_path, "kicad-" + version.replace(".", "-") + ".exe", f'echo "{version}"\n')
+    for version in ("7.0.11", "8.0.0", "9.0.3", "10.0.10", "10.1.0", "11.0.0", "12.2.3"):
+        candidate = _script(tmp_path, "kicad-" + version.replace(".", "-") + ".exe", f'echo "{version}"\\n')
         monkeypatch.setattr(tools_mod, "windows_tool_candidates", lambda _name, environ=None, path=str(candidate): [path])
         detected = tools_mod.detect_toolchain()["kicad-cli"]
         assert detected["available"] is True
         assert detected["state"] == "AVAILABLE"
         assert detected["version"] == version
-
+        assert native_checks_unsupported_reason(detected) == ""
