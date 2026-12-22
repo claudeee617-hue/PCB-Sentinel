@@ -45,6 +45,10 @@ export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native E
 
 - ngspice simulates extracted RC low-pass circuits; other passive circuits stay analytical estimates on this base branch (see feature branches for wider ngspice coverage).
 
+### Windows toolchain (local Python runtime)
+
+On Windows, run `powershell -ExecutionPolicy Bypass -File .\scripts\setup_windows_toolchain.ps1` from the repository root to detect KiCad 10, set its CLI path, and install/verify standalone ngspice 47 when needed. Restart the local server and use the dashboard's **Toolchain → Run self-test** panel. See [Windows install details](docs/INSTALL.md#windows-host-toolchain-kicad-10--ngspice-47).
+
 ## Dashboard
 
 **Dashboard link (local):** [http://127.0.0.1:8000](http://127.0.0.1:8000) after you run `pcb-sentinel serve` (step 3 below). This is a local-first app, so there is no hosted public dashboard; the page runs on your own computer. The dev server is [http://localhost:3000](http://localhost:3000).
