@@ -42,6 +42,68 @@ def staged_kicad(source_dir, prefix: str = "pcbs_kicad_"):
         shutil.rmtree(stage, ignore_errors=True)
 
 
+
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+def windows_tool_candidates(tool_name: str, environ: dict | None = None) -> list[str]:
+    """Return standard Windows install paths, with KiCad 10 preferred.
+
+    This helper is intentionally independent of the running OS so its path
+    ordering can be tested on non-Windows CI runners.
+    """
+    env = os.environ if environ is None else environ
+    roots: list[str] = []
+    for key in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+        root = env.get(key, "").strip()
+        if root and root not in roots:
+            roots.append(root)
+
+    versions = ("10.0", "9.0", "8.0")
+    candidates: list[str] = []
+    if tool_name == "kicad-cli":
+        for root in roots:
+            candidates.extend(os.path.join(root, "KiCad", version, "bin", "kicad-cli.exe")
+                              for version in versions)
+        local = env.get("LOCALAPPDATA", "").strip()
+        if local:
+            candidates.extend(os.path.join(local, "Programs", "KiCad", version, "bin", "kicad-cli.exe")
+                              for version in versions)
+    elif tool_name == "ngspice":
+        for root in roots:
+            candidates.extend(os.path.join(root, "KiCad", version, "bin", "ngspice.exe")
+                              for version in versions)
+            candidates.append(os.path.join(root, "ngspice", "bin", "ngspice.exe"))
+        local = env.get("LOCALAPPDATA", "").strip()
+        if local:
+            candidates.extend([
+                os.path.join(local, "PCB-Sentinel", "tools", "ngspice-47", "Spice64", "bin", "ngspice.exe"),
+                os.path.join(local, "PCB-Sentinel", "tools", "ngspice-47", "bin", "ngspice.exe"),
+                os.path.join(local, "PCB-Sentinel", "tools", "ngspice-47", "ngspice.exe"),
+            ])
+        drive = env.get("SystemDrive", "C:").rstrip("\\/")
+        candidates.append(ntpath.join(drive, "Spice64", "bin", "ngspice.exe"))
+    return list(dict.fromkeys(candidates))
+
+
+def _resolve_default_tool(env_name: str, command: str, tool_name: str) -> str:
+    """Honor an explicit override, then PATH, then common Windows install paths."""
+    configured = os.environ.get(env_name)
+    if configured:
+        # A broken explicit override must remain BLOCKED; never silently select
+        # a different installation behind the operator's back.
+        return resolve_tool_path(configured)
+    found = shutil.which(command)
+    if found:
+        return found
+    if _is_windows():
+        for candidate in windows_tool_candidates(tool_name):
+            if os.path.isfile(candidate):
+                return os.path.abspath(candidate)
+    return ""
+
+
 def _probe_version(cmd: list[str], kind: str, timeout: float = 5.0) -> tuple[str, str]:
     """Run a tool's version command.
 
@@ -81,7 +143,7 @@ def detect_toolchain() -> dict:
     tools: dict[str, ToolInfo] = {}
 
     # KiCad CLI
-    kicad = resolve_tool_path(os.environ.get("PCB_SENTINEL_KICAD_CLI") or shutil.which("kicad-cli") or "")
+    kicad = _resolve_default_tool("PCB_SENTINEL_KICAD_CLI", "kicad-cli", "kicad-cli")
     info = ToolInfo(name="kicad-cli")
     if kicad and os.path.exists(kicad):
         ver, err = _probe_version([kicad, "version"], "kicad")
@@ -102,7 +164,7 @@ def detect_toolchain() -> dict:
     tools["kicad-cli"] = info
 
     # ngspice
-    ngspice = resolve_tool_path(os.environ.get("PCB_SENTINEL_NGSPICE") or shutil.which("ngspice") or "")
+    ngspice = _resolve_default_tool("PCB_SENTINEL_NGSPICE", "ngspice", "ngspice")
     info = ToolInfo(name="ngspice")
     if ngspice and os.path.exists(ngspice):
         ver, err = _probe_version([ngspice, "--version"], "ngspice")
@@ -123,6 +185,113 @@ def detect_toolchain() -> dict:
     tools["ngspice"] = info
 
     return {k: v.to_dict() for k, v in tools.items()}
+
+
+
+def _run_cli_smoke(path: str, args: list[str], timeout: float = 15.0) -> dict:
+    """Run one bounded CLI capability query without invoking a shell."""
+    try:
+        proc = subprocess.run([path, *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"state": "BLOCKED", "returncode": None, "note": f"Command timed out after {timeout:g}s"}
+    except OSError as exc:
+        return {"state": "BLOCKED", "returncode": None, "note": f"Could not execute command: {exc}"}
+    output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+    if proc.returncode == 0:
+        return {"state": "PASS", "returncode": proc.returncode, "note": "CLI command accepted"}
+    return {
+        "state": "BLOCKED",
+        "returncode": proc.returncode,
+        "note": (output.splitlines()[0][:240] if output else f"Command exited with code {proc.returncode}"),
+    }
+
+
+def run_toolchain_self_test() -> dict:
+    """Re-detect and exercise local tools; this is not a project ERC/DRC verdict."""
+    from datetime import datetime, timezone
+    from .engine.checks.simulation import _ngspice_circuit
+
+    detected = detect_toolchain()
+    results: dict[str, dict] = {}
+
+    kicad = detected.get("kicad-cli", {})
+    kresult = {
+        "state": "BLOCKED",
+        "available": bool(kicad.get("available")),
+        "version": kicad.get("version", ""),
+        "path": kicad.get("path", ""),
+        "checks": {},
+        "note": kicad.get("note", "kicad-cli is not available"),
+    }
+    if kicad.get("available"):
+        reason = native_checks_unsupported_reason(kicad)
+        if reason:
+            kresult["note"] = reason
+        else:
+            kpath = kicad["path"]
+            kresult["checks"] = {
+                "schematic_erc_cli": _run_cli_smoke(kpath, ["sch", "erc", "--help"]),
+                "pcb_drc_cli": _run_cli_smoke(kpath, ["pcb", "drc", "--help"]),
+            }
+            if all(v["state"] == "PASS" for v in kresult["checks"].values()):
+                kresult["state"] = "PASS"
+                kresult["note"] = (
+                    "KiCad ERC/DRC command entry points are executable. "
+                    "This does not mean an uploaded design has passed ERC or DRC."
+                )
+            else:
+                failures = [f"{key}: {value['note']}" for key, value in kresult["checks"].items()
+                            if value["state"] != "PASS"]
+                kresult["note"] = "; ".join(failures)
+    results["kicad-cli"] = kresult
+
+    ng = detected.get("ngspice", {})
+    nresult = {
+        "state": "BLOCKED",
+        "available": bool(ng.get("available")),
+        "version": ng.get("version", ""),
+        "path": ng.get("path", ""),
+        "simulation": {"state": "BLOCKED"},
+        "note": ng.get("note", "ngspice is not available"),
+    }
+    if ng.get("available"):
+        circuit = {
+            "id": "pcb_sentinel_toolchain_smoke",
+            "type": "rc_lowpass",
+            "R": {"value": 1000.0},
+            "C": {"value": 1e-7},
+        }
+        ok, waveform, log, failure = _ngspice_circuit(
+            ng["path"], circuit, vin=1.0, step_v=1.0, timeout=30.0
+        )
+        points = len((waveform or {}).get("time", []))
+        signals = (waveform or {}).get("signals", {})
+        has_output = points >= 2 and len(signals.get("v(out)", [])) == points
+        if ok and has_output:
+            nresult["state"] = "PASS"
+            nresult["simulation"] = {"state": "PASS", "circuit": "generated RC low-pass", "waveform_points": points}
+            nresult["note"] = "ngspice ran a generated RC transient and returned waveform data."
+        else:
+            detail = (log or failure or "ngspice returned no usable waveform")[-500:]
+            nresult["simulation"] = {"state": "BLOCKED", "failure_kind": failure, "waveform_points": points}
+            nresult["note"] = detail
+    results["ngspice"] = nresult
+
+    states = [value["state"] for value in results.values()]
+    overall = "PASS" if all(state == "PASS" for state in states) else (
+        "BLOCKED" if all(state == "BLOCKED" for state in states) else "PARTIAL"
+    )
+    return {
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "overall_state": overall,
+        "tools": results,
+        "scope_note": (
+            "Toolchain self-test only. KiCad command smoke tests do not validate an uploaded board; "
+            "run a project verification profile for actual ERC, DRC and project-derived simulation results."
+        ),
+    }
+
+
 
 
 KICAD_SUPPORTED_MAJOR = (7, 8, 9)  # file parsing; native ERC/DRC need 8+ (see NATIVE_CHECKS_MIN_MAJOR)
