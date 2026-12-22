@@ -21,8 +21,15 @@ def native_drc_schema_issue(data) -> str:
     if not isinstance(data, dict):
         return "DRC JSON report root is not an object."
     for key in ("violations", "unconnected_items", "schematic_parity"):
-        if not isinstance(data.get(key), list):
+        records = data.get(key)
+        if not isinstance(records, list):
             return f"DRC JSON report is missing the required {key} array."
+        for index, record in enumerate(records):
+            if not isinstance(record, dict):
+                return f"DRC JSON {key} entry {index} is not a violation object."
+            for field, expected in (("type", str), ("description", str), ("severity", str), ("items", list)):
+                if not isinstance(record.get(field), expected):
+                    return f"DRC JSON {key} entry {index} is missing a valid {field} field."
     return ""
 
 
