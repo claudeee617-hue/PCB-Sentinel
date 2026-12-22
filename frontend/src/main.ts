@@ -6,8 +6,10 @@ import { bindBoard3D } from "./viewer3d";
 import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapters, mountAssistant, P2_NAV_ICONS } from "./p2";
 import { initPanel, panelView, bindPanel } from "./panel";
 import { initPalette } from "./palette";
+import { initUpgrade, severityBar } from "./upgrade";
 
 installAuthedDownloads();
+initUpgrade();
 initPalette(() => [
   ...VIEWS.map(([id, label]) => ({
     id: "view-" + id, label, group: "Go to view", hint: S.view === id ? "current view" : "",
@@ -529,6 +531,7 @@ function resultsView() {
   <h1>Results &middot; ${esc(S.project?.name || "")}</h1>
   <p class="sub">Job <span class="mono">${esc(job.id)}</span> &middot; profile <b>${esc(job.profile)}</b> &middot; ${esc(job.status)}</p>
   ${gate && gate !== "RUNNING" ? verdictHero(job, gate, gcls) : ""}
+  ${severityBar(S.findings, S.filter.severity)}
   ${(() => {
     const checks = job.checks || [];
     const fc: Record<string, number> = {};
