@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_windows_setup_uses_official_releases_and_verifies_ngspice_archive():
     script = (ROOT / "scripts" / "setup_windows_toolchain.ps1").read_text(encoding="utf-8")
     assert "https://www.kicad.org/download/windows/" in script
-    assert "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/old-releases/47/ngspice-47_64.7z/download" in script
+    assert "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/ngspice-47_64.7z/download" in script
     assert "59225971bd68cdd1199443649aa4615a9e6d684933f205ab49006a3942518f5a" in script
     assert "Get-FileHash" in script
 
