@@ -22,6 +22,7 @@ from ..engine import assistant as assistant_mod
 from ..engine import bundle as bundle_mod
 from ..engine import compare as compare_mod
 from ..engine import congestion as congestion_mod
+from ..engine import eco as eco_mod
 from ..engine import projects_admin as admin_mod
 from ..engine import repair as repair_mod
 from ..engine import toolkit as toolkit_mod
@@ -588,6 +589,10 @@ def job_congestion(jid: str, cell_mm: float = Query(congestion_mod.DEFAULT_CELL_
         return {"congestion": congestion_mod.compute_heatmap(board, {"cell_mm": cell_mm})}
     except ValueError as e:
         raise HTTPException(400, str(e))
+@app.get("/api/eco")
+def get_eco(a: str, b: str):
+    """Draft engineering-change list between baseline run A and candidate run B. Read-only."""
+    return eco_mod.build_eco(_need_job(a), _need_job(b))
 
 
 @app.get("/api/assistant/status")
