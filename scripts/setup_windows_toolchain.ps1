@@ -47,17 +47,34 @@ $UninstallKeys = @(
     "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*",
     "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*"
 )
+function Get-OptionalRegistryValue {
+    param(
+        [Parameter(Mandatory = $true)][object]$InputObject,
+        [Parameter(Mandatory = $true)][string]$Name
+    )
+    $property = $InputObject.PSObject.Properties[$Name]
+    if ($null -eq $property -or $null -eq $property.Value) {
+        return ""
+    }
+    return [string]$property.Value
+}
+
+# Uninstall registry keys are not a uniform schema. Many products do not expose
+# DisplayName, InstallLocation, or DisplayIcon; StrictMode requires safe lookup.
 $RegisteredKiCad = @(Get-ItemProperty -Path $UninstallKeys -ErrorAction SilentlyContinue |
-    Where-Object { $_.DisplayName -match '^KiCad(\s|$)' })
+    Where-Object {
+        $displayName = Get-OptionalRegistryValue -InputObject $_ -Name "DisplayName"
+        $displayName -match '^KiCad(\s|$)'
+    })
 
 foreach ($installation in $RegisteredKiCad) {
-    $installRoot = [string]$installation.InstallLocation
+    $installRoot = Get-OptionalRegistryValue -InputObject $installation -Name "InstallLocation"
     if (-not [string]::IsNullOrWhiteSpace($installRoot)) {
         $KiCadCandidates += Join-Path $installRoot "bin\kicad-cli.exe"
         $KiCadCandidates += Join-Path $installRoot "kicad-cli.exe"
     }
 
-    $displayIcon = [string]$installation.DisplayIcon
+    $displayIcon = Get-OptionalRegistryValue -InputObject $installation -Name "DisplayIcon"
     if (-not [string]::IsNullOrWhiteSpace($displayIcon)) {
         $commaIndex = $displayIcon.LastIndexOf(',')
         if ($commaIndex -gt 0) {
@@ -111,7 +128,11 @@ if (-not $kicadCli) {
     Write-Warning "No working KiCad CLI was detected. KiCad CLI is required for native ERC/DRC and native exports, but PCB Sentinel's internal checks can still run."
     if ($RegisteredKiCad.Count -gt 0) {
         foreach ($installation in $RegisteredKiCad) {
-            Write-Host ("Registered KiCad: {0} version {1}; InstallLocation: {2}; DisplayIcon: {3}" -f $installation.DisplayName, $installation.DisplayVersion, $installation.InstallLocation, $installation.DisplayIcon) -ForegroundColor Yellow
+            Write-Host ("Registered KiCad: {0} version {1}; InstallLocation: {2}; DisplayIcon: {3}" -f
+                (Get-OptionalRegistryValue -InputObject $installation -Name "DisplayName"),
+                (Get-OptionalRegistryValue -InputObject $installation -Name "DisplayVersion"),
+                (Get-OptionalRegistryValue -InputObject $installation -Name "InstallLocation"),
+                (Get-OptionalRegistryValue -InputObject $installation -Name "DisplayIcon")) -ForegroundColor Yellow
         }
     }
     Write-Host "Open the official KiCad Windows page and install any official release that includes kicad-cli. The installer will not be run automatically." -ForegroundColor Yellow
