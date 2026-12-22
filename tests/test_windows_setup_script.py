@@ -36,13 +36,14 @@ def test_windows_setup_discovers_kicad_from_registered_custom_install_location()
     assert "$installation.DisplayIcon" in script
     assert 'Join-Path $installRoot "bin\\kicad-cli.exe"' in script
     assert 'Join-Path $iconDirectory "kicad-cli.exe"' in script
-    assert "No KiCad installer was opened." in script
+    assert "Start-Process $KiCadDownloadPage" in script
+    assert "Install a supported KiCad 10.0.x release." in script
 
 def test_windows_setup_accepts_only_kicad_10_0_0_through_10_0_9():
     script = (ROOT / "scripts" / "setup_windows_toolchain.ps1").read_text(encoding="utf-8")
     assert '$minimumKiCadVersion = [version]"10.0.0"' in script
     assert '$maximumKiCadVersion = [version]"10.0.9"' in script
-    assert "'(?<!\\\\d)10\\\\.0\\\\.\\\\d+(?![\\\\d.])'" in script
+    assert r"'(?<!\d)10\.0\.\d+(?![\d.])'" in script
     assert "$candidateVersion -ge $minimumKiCadVersion -and $candidateVersion -le $maximumKiCadVersion" in script
     assert "KiCad is mandatory for Windows native verification." in script
     assert "install a supported KiCad 10.0.x release" in script
@@ -51,7 +52,7 @@ def test_windows_setup_accepts_only_kicad_10_0_0_through_10_0_9():
 def test_windows_setup_version_range_acceptance_examples():
     import re
 
-    version_pattern = re.compile(r"(?<!\\d)10\\.0\\.\\d+(?![\\d.])")
+    version_pattern = re.compile(r"(?<!\d)10\.0\.\d+(?![\d.])")
 
     def accepted(output):
         match = version_pattern.search(output)
