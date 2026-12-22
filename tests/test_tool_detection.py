@@ -137,6 +137,12 @@ def test_windows_explicit_override_wins_and_broken_override_stays_blocked(tmp_pa
     monkeypatch.setenv("PCB_SENTINEL_KICAD_CLI", str(explicit))
     assert tools_mod.detect_toolchain()["kicad-cli"]["version"] == "10.0.5"
 
+    unsupported = _script(tmp_path, "unsupported-kicad-cli.exe", 'echo "9.0.3"\n')
+    monkeypatch.setenv("PCB_SENTINEL_KICAD_CLI", str(unsupported))
+    rejected = tools_mod.detect_toolchain()["kicad-cli"]
+    assert rejected["state"] == "BLOCKED" and rejected["available"] is False
+    assert "10.0.0 through 10.0.9" in rejected["note"]
+
     monkeypatch.setenv("PCB_SENTINEL_KICAD_CLI", str(tmp_path / "missing.exe"))
     result = tools_mod.detect_toolchain()["kicad-cli"]
     assert result["state"] == "BLOCKED" and result["available"] is False
