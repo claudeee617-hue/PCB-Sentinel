@@ -47,7 +47,7 @@ export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native E
 
 ### Windows toolchain (local Python runtime)
 
-On Windows, run `powershell -ExecutionPolicy Bypass -File .\scripts\setup_windows_toolchain.ps1` from the repository root to detect KiCad 10, set its CLI path, and install/verify standalone ngspice 47 when needed. Restart the local server and use the dashboard's **Toolchain → Run self-test** panel. See [Windows install details](docs/INSTALL.md).
+On Windows, KiCad CLI **10.0.0 through 10.0.9 is mandatory** for the native toolchain. Run `powershell -ExecutionPolicy Bypass -File .\\scripts\\setup_windows_toolchain.ps1` from the repository root; the helper checks standard and registry-registered custom install paths, rejects versions outside that exact range, and installs/verifies standalone ngspice 47 when needed. If a supported KiCad CLI is missing, it opens the official KiCad download page; the user must install a supported KiCad 10.0.x release. Restart the local server and use the dashboard's **Toolchain → Run self-test** panel. See [Windows install details](docs/INSTALL.md).
 
 ## Dashboard
 
