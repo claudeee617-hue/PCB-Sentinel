@@ -114,7 +114,7 @@ def test_windows_detection_finds_kicad_10_and_ngspice_without_path(tmp_path, mon
     ngspice.chmod(0o755)
 
     monkeypatch.setattr(tools_mod, "_is_windows", lambda: True)
-    monkeypatch.setattr(tools_mod, "_windows_tool_candidates", lambda name, environ=None: [str(kicad)] if name == "kicad-cli" else [str(ngspice)])
+    monkeypatch.setattr(tools_mod, "windows_tool_candidates", lambda name, environ=None: [str(kicad)] if name == "kicad-cli" else [str(ngspice)])
     monkeypatch.setattr(tools_mod.shutil, "which", lambda _name: None)
     monkeypatch.delenv("PCB_SENTINEL_KICAD_CLI", raising=False)
     monkeypatch.delenv("PCB_SENTINEL_NGSPICE", raising=False)
@@ -132,7 +132,7 @@ def test_windows_explicit_override_wins_and_broken_override_stays_blocked(tmp_pa
     explicit = _script(tmp_path, "chosen-kicad-cli.exe", 'echo "9.0.3"\n')
     auto = _script(tmp_path, "auto-kicad-cli.exe", 'echo "10.0.9"\n')
     monkeypatch.setattr(tools_mod, "_is_windows", lambda: True)
-    monkeypatch.setattr(tools_mod, "_windows_tool_candidates", lambda _name, environ=None: [str(auto)])
+    monkeypatch.setattr(tools_mod, "windows_tool_candidates", lambda _name, environ=None: [str(auto)])
     monkeypatch.setattr(tools_mod.shutil, "which", lambda _name: None)
     monkeypatch.setenv("PCB_SENTINEL_KICAD_CLI", str(explicit))
     assert tools_mod.detect_toolchain()["kicad-cli"]["version"] == "9.0.3"
