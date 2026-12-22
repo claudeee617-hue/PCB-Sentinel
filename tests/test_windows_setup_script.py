@@ -24,3 +24,7 @@ def test_windows_setup_uses_powershell_51_safe_python_argument():
     assert 'sys.argv[1], "r")' in script
     assert '& $venvPython -c $extractCode $archive $NgspiceHome' in script
     assert '$extractCode = @"' not in script
+
+def test_windows_setup_script_is_ascii_for_windows_powershell_51():
+    script = (ROOT / "scripts" / "setup_windows_toolchain.ps1").read_text(encoding="utf-8")
+    assert all(ord(character) < 128 for character in script)
