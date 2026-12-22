@@ -95,7 +95,7 @@ Expected: 41 passed, 1 warning (with real tools); 39 passed, 2 skipped (without)
 
 | Item | Status |
 | --- | --- |
-| P2.1 Ask Sentinel (read-only, off by default; `local` offline mode, `cloud` BYO key + per-request consent) | Implemented in API (`/api/assistant/status`, `/api/jobs/{id}/assistant`); cloud path tested with a fake transport only, NOT TESTED against a real provider ; dashboard: Ask Sentinel drawer |
+| P2.1 Ask Sentinel (read-only, off by default; `local` offline mode only; paid/cloud provider mode removed) | Implemented in API (`/api/assistant/status`, `/api/jobs/{id}/assistant`) and dashboard drawer; tests prove no network call is made |
 | P2.2 Revision comparison (`/api/compare`, `pcb-sentinel compare`, `verify --baseline`) | Implemented (API + CLI + dashboard Compare view) |
 | P2.3 CI integration (`verify --fail-on`, `--fail-on-regression`, `ci_summary.md`, composite action `.github/actions/pcb-sentinel`, `docs/CI_INTEGRATION.md`) | Implemented; action NOT TESTED on GitHub Actions |
 | P2.4 Project/session management (rename, last opened, history export, dry-run retention cleanup, delete, support bundle without source/secrets) | Implemented (API + dashboard Project history view) |

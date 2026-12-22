@@ -166,7 +166,7 @@ Every transaction works on a new copy (`data/projects/<pid>/work/<txn>`), shows 
 | --- | --- |
 | Compare two runs (new / resolved / worsened, coverage, gate transition) | Dashboard **Compare runs**, `GET /api/compare`, `pcb-sentinel compare A.json B.json` |
 | Project history, rename, retention cleanup (dry-run first), delete, support bundle, history export | Dashboard **Project history**, `/api/projects/{id}/...`, `/api/maintenance/cleanup` |
-| **Ask Sentinel** read-only explainer drawer. Off by default; `PCB_SENTINEL_ASSISTANT=local` (offline) or `cloud` (your key, per-question consent). Cannot change status, gate or repairs | Dashboard floating button, `/api/assistant/status`, `/api/jobs/{id}/assistant` |
+| **Ask Sentinel** read-only explainer drawer. Off by default; `PCB_SENTINEL_ASSISTANT=local` (offline, no key, no network, no paid service). Paid/cloud provider mode was removed. Cannot change status, gate or repairs | Dashboard floating button, `/api/assistant/status`, `/api/jobs/{id}/assistant` |
 | CI gate: `verify --fail-on hold|review|not-approved|never`, `--baseline report.json --fail-on-regression`, `ci_summary.md`, composite GitHub Action | `docs/CI_INTEGRATION.md`, `.github/actions/pcb-sentinel` |
 | Specialist analyses registry (DC drop, impedance, SPICE ready/blocked; thermal, SI/PI/RF planned; EMC not supported) | Simulation view card, `/api/jobs/{id}/adapters` |
 
@@ -181,7 +181,6 @@ PCB Sentinel is local-first: every user runs it on their own machine with their 
 | Thing | Who pays |
 | --- | --- |
 | Using the app, CLI, reports, compare, history | The user (their own computer). Nothing is sent to the author. |
-| Ask Sentinel `local` mode | Free, offline. |
-| Ask Sentinel `cloud` mode | Only the person who sets their own `PCB_SENTINEL_ASSISTANT_API_KEY`. No key is bundled. It is refused when the server listens on a non-loopback address (so a shared/public host can never spend the owner's key) and is capped at 20 calls/hour (`PCB_SENTINEL_ASSISTANT_MAX_CALLS_PER_HOUR`). |
+| Ask Sentinel | Free, offline, local only. No paid/cloud provider mode exists. |
 | GitHub repo, releases, Actions on a public repo | Free for public repositories. |
-| A public hosted demo | **Costs the host.** Don't expose the Docker image publicly without auth and limits; keep `PCB_SENTINEL_ASSISTANT` unset there. |
+| External vendor/lifecycle/pricing data | Not used. Those features work from local files and manual input only; missing data is reported as `BLOCKED`. |
