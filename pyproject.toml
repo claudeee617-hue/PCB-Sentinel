@@ -11,7 +11,7 @@ dependencies = [
   "fastapi>=0.110",
   "uvicorn>=0.29",
   "python-multipart>=0.0.9",
-  "pypdf>=5,<7",
+  "pypdf>=5,<8",
 ]
 
 [project.optional-dependencies]
