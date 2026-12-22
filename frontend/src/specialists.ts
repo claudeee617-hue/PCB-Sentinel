@@ -88,11 +88,11 @@ function resultHtml(name: string, title: string, note = ""): string {
     ${d.message ? `<p class="small" style="margin-top:6px">${esc(d.message)}</p>` : ""}
     ${d.evidence_type ? `<p class="small muted">Evidence type: ${esc(d.evidence_type)}${d.tested === false ? " · NOT_TESTED" : ""}</p>` : ""}
     ${vizHtml(d)}
-    <details style="margin-top:8px" open><summary class="muted small" style="cursor:pointer">Data</summary>${pretty(d)}</details></div>`;
+    <details style="margin-top:8px"><summary class="muted small" style="cursor:pointer">Show raw data</summary>${pretty(d)}</details></div>`;
 }
 
 function autoCard(name: string, title: string, url: string, note = ""): string {
-  return `<div data-sp-auto data-sp-key="${esc(name)}" data-sp-url="${esc(url)}">${resultHtml(name, title, note)}</div>`;
+  return `<div data-sp-auto data-sp-key="${esc(name)}" data-sp-url="${esc(url)}" data-sp-title="${esc(title)}" data-sp-note="${esc(note)}">${resultHtml(name, title, note)}</div>`;
 }
 
 function formCard(name: string, title: string, url: string, defaultJson: any, note: string, button = "Run"): string {
@@ -171,7 +171,7 @@ export function bindSpecialists() {
     const url = (el as HTMLElement).dataset.spUrl!;
     const key = k(name);
     if (!C.S.sp.cache[key] && !C.S.sp.loading[key]) load(name, url);
-    else if (el instanceof HTMLElement) el.innerHTML = resultHtml(name, "");
+    else if (el instanceof HTMLElement) el.innerHTML = resultHtml(name, el.dataset.spTitle || "", el.dataset.spNote || "");
   });
   $$("[data-sp-form]").forEach((f) => f.addEventListener("submit", async (e) => {
     e.preventDefault();

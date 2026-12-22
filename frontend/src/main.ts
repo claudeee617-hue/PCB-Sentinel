@@ -118,6 +118,17 @@ const $ = (sel: string) => document.querySelector(sel) as HTMLElement | null;
 const $$ = (sel: string) => Array.from(document.querySelectorAll(sel)) as HTMLElement[];
 const view = () => S.view;
 
+function timeAgo(iso: string): string {
+  const t = Date.parse(iso || "");
+  if (!isFinite(t)) return String(iso || "");
+  const sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (sec < 60) return "just now";
+  if (sec < 3600) return `${Math.floor(sec / 60)} min ago`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+  if (sec < 86400 * 30) return `${Math.floor(sec / 86400)}d ago`;
+  return new Date(t).toISOString().slice(0, 10);
+}
+
 const VIEWS = [
   ["import", "Import project"],
   ["project", "Project & run"],
@@ -311,11 +322,12 @@ function importView() {
   ${imp ? importResultHtml(imp) : ""}
   <div class="card">
     <h2>Recent projects</h2>
-    ${S.projects.length ? `<table><tr><th>Project</th><th>Status</th><th>Files</th><th>Created</th><th></th></tr>
-      ${S.projects.map((p: any) => `<tr><td><b>${esc(p.name)}</b><div class="muted small">${esc(p.zip_name)}</div></td>
+    ${S.projects.length ? `<div style="overflow-x:auto"><table><tr><th>Project</th><th>Status</th><th>Files</th><th>Created</th><th></th></tr>
+      ${(S.showAllProjects ? S.projects : S.projects.slice(0, 5)).map((p: any) => `<tr><td><b>${esc(p.name)}</b><div class="muted small">${esc(p.zip_name)}</div></td>
       <td><span class="badge ${p.status === "ready" ? "b-PASS" : "b-WARNING"}">${esc(p.status)}</span></td>
-      <td>${p.files}</td><td class="muted">${esc(p.created_at)}</td>
-      <td><button class="ghost small" data-open-project="${esc(p.id)}">Open</button></td></tr>`).join("")}</table>`
+      <td>${p.files}</td><td class="muted" title="${esc(p.created_at)}">${esc(timeAgo(p.created_at))}</td>
+      <td><button class="ghost small" data-open-project="${esc(p.id)}">Open</button></td></tr>`).join("")}</table></div>
+      ${S.projects.length > 5 ? `<button class="ghost small" id="toggleprojects" style="margin-top:10px">${S.showAllProjects ? "Show fewer" : `Show all ${S.projects.length}`}</button>` : ""}`
       : `<p class="muted">No projects imported yet.</p>`}
   </div>`;
 }
@@ -960,7 +972,14 @@ function render() {
     default: mainHtml = importView();
   }
   const navBtn = ([id, label]: string[]) => `<button class="navbtn ${S.view === id ? "active" : ""}" data-nav="${id}" aria-label="${esc(label)}" ${S.view === id ? 'aria-current="page"' : ""} ${needsJob(id) && !S.jobId ? "disabled" : ""}>${icon(id)}<span class="lbl">${label}</span>${id === "results" && S.findings.length ? `<span class="navpill" aria-label="${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length} open findings">${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length}</span>` : ""}</button>`;
-  const nav = `<div class="nav-group">Workspace</div>${VIEWS.slice(0, 3).map(navBtn).join("")}<div class="nav-group">Analysis</div>${VIEWS.slice(3).map(navBtn).join("")}`;
+  const NAV_GROUPS: [string, string[]][] = [
+    ["Workspace", ["import", "project", "live"]],
+    ["Inspect", ["results", "board", "nets", "viewer3d", "heatmap"]],
+    ["Manufacturing", ["manufacturing", "panel", "assembly", "bomassist", "datasheets", "fabtools"]],
+    ["Simulate", ["simulation", "testbench", "specialists", "advisors"]],
+    ["Review & release", ["insights", "structure", "collab", "compare", "history", "reports"]],
+  ];
+  const nav = NAV_GROUPS.map(([title, ids]) => `<div class="nav-group">${title}</div>${ids.map((id) => VIEWS.find((v) => v[0] === id)).filter(Boolean).map((v) => navBtn(v as string[])).join("")}`).join("");
   const tc = S.toolchain || {};
   const toolChips = ["kicad-cli", "ngspice"].map((k) => {
     const t = tc[k];
@@ -1012,6 +1031,7 @@ function bind() {
     if (t) { t.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); t.setAttribute("tabindex", "-1"); (t as HTMLElement).focus({ preventScroll: true }); }
   }));
   $$("[data-nav]").forEach((b) => b.addEventListener("click", () => { S.view = (b as HTMLElement).dataset.nav; render(); }));
+  $("#toggleprojects")?.addEventListener("click", () => { S.showAllProjects = !S.showAllProjects; render(); });
   $$("[data-open-project]").forEach((b) => b.addEventListener("click", async () => { await openProject((b as HTMLElement).dataset.openProject!); }));
   $$("[data-open-job]").forEach((b) => b.addEventListener("click", async () => { await loadJob((b as HTMLElement).dataset.openJob!, true); }));
   $$("[data-select-cand]").forEach((b) => b.addEventListener("click", async () => {
