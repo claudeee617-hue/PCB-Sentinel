@@ -1,12 +1,16 @@
 #ps-toolchain-live {
   position: fixed;
   right: 18px;
-  bottom: 18px;
-  z-index: 1200;
+  bottom: 86px;
+  z-index: 80;
+  width: max-content;
+  pointer-events: none;
   color: #e8eefc;
   font-family: "Segoe UI", system-ui, sans-serif;
 }
 #ps-toolchain-live * { box-sizing: border-box; }
+#ps-toolchain-live .ps-tl-trigger,
+#ps-toolchain-live .ps-tl-popover { pointer-events: auto; }
 .ps-tl-trigger {
   display: inline-flex;
   align-items: center;
@@ -109,7 +113,7 @@
 .ps-tl-muted, .ps-tl-error { color: #9aabc5; font-size: 11px; }
 .ps-tl-error { color: #fca5a5; }
 @media (max-width: 540px) {
-  #ps-toolchain-live { right: 12px; bottom: 12px; }
+  #ps-toolchain-live { right: 12px; bottom: 76px; }
   .ps-tl-popover { bottom: 52px; max-height: 76vh; }
   .ps-tl-trigger { padding: 9px 12px; }
 }
