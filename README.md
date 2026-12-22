@@ -185,7 +185,7 @@ The **Datasheet PDF** dashboard view extracts candidate values from an uploaded 
 | --- | --- |
 | Compare two runs (new / resolved / worsened, coverage, gate transition) | Dashboard **Compare runs**, `GET /api/compare`, `pcb-sentinel compare A.json B.json` |
 | Project history, rename, retention cleanup (dry-run first), delete, support bundle, history export | Dashboard **Project history**, `/api/projects/{id}/...`, `/api/maintenance/cleanup` |
-| **Ask Sentinel** read-only explainer drawer. Off by default; `PCB_SENTINEL_ASSISTANT=local` (offline) or `cloud` (your key, per-question consent). Cannot change status, gate or repairs | Dashboard floating button, `/api/assistant/status`, `/api/jobs/{id}/assistant` |
+| **Ask Sentinel** read-only explainer drawer. Off by default; `PCB_SENTINEL_ASSISTANT=local` (offline, no key, no network, no paid service). Paid/cloud provider mode was removed. Cannot change status, gate or repairs | Dashboard floating button, `/api/assistant/status`, `/api/jobs/{id}/assistant` |
 | CI gate: `verify --fail-on hold|review|not-approved|never`, `--baseline report.json --fail-on-regression`, `ci_summary.md`, composite GitHub Action | `docs/CI_INTEGRATION.md`, `.github/actions/pcb-sentinel` |
 | Specialist analyses registry (DC drop, impedance, SPICE ready/blocked; thermal, SI/PI/RF planned; EMC not supported) | Simulation view card, `/api/jobs/{id}/adapters` |
 
@@ -210,3 +210,8 @@ PCB Sentinel is local-first: every user runs it on their own machine with their 
 - [PRIVACY.md](PRIVACY.md): what is stored, what (if anything) leaves your machine, how to delete it.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): dependency licences, external programs (KiCad, ngspice), trademarks and non-affiliation.
 - [LICENSE](LICENSE): MIT.
+
+
+| Ask Sentinel | Free, offline, local only. No paid/cloud provider mode exists. |
+| GitHub repo, releases, Actions on a public repo | Free for public repositories. |
+| External vendor/lifecycle/pricing data | Not used. Those features work from local files and manual input only; missing data is reported as `BLOCKED`. |
