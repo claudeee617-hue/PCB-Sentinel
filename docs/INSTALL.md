@@ -69,25 +69,29 @@ npm run dev   # :3000, proxies /api to :8000
 
 Data directory: `./data` by default (`PCB_SENTINEL_DATA`).
 
-## Windows host toolchain (KiCad 10 + ngspice 47)
+## Windows host toolchain (version-agnostic KiCad + ngspice)
 
-PCB Sentinel can run locally on Windows through the existing Python `.venv`; Docker is not required.
+PCB Sentinel can run locally on Windows through the existing Python .venv; Docker is not required.
 
 From a PowerShell window opened at the repository root, run:
 
-```powershell
+~~~powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\setup_windows_toolchain.ps1
-```
+~~~
 
 The helper:
-- Requires the KiCad CLI in the exact supported range **10.0.0 through 10.0.9**. KiCad 10.0.x is mandatory for this Windows native-toolchain setup; KiCad 9, 10.1+, 10.0.10+, and other versions are rejected.
-- Searches standard installation directories, the Windows uninstall registry's `InstallLocation` and `DisplayIcon` (including per-user/custom locations), and `PATH` for `kicad-cli.exe`. It verifies the CLI's reported version before proceeding.
-- Does not silently download or execute KiCad's large vendor installer. If no supported KiCad CLI is found, it opens the official [KiCad Windows download page](https://www.kicad.org/download/windows/); the user must download and install a supported KiCad 10.0.0–10.0.9 release before rerunning the helper.
-- Saves `PCB_SENTINEL_KICAD_CLI` and `PCB_SENTINEL_NGSPICE` for the current Windows user and runs `pcb-sentinel doctor`.
+- Accepts any KiCad major/minor/patch release when its kicad-cli.exe version command runs and reports a version. It discovers versioned Program Files and per-user folders dynamically, reads the Windows uninstall registry InstallLocation and DisplayIcon (including custom locations), checks PATH, and selects the newest detected version. There is no hard-coded 10.0.x allowlist.
+- Does not silently download or execute KiCad's large vendor installer. If no working KiCad CLI is found, it opens the official [KiCad Windows download page](https://www.kicad.org/download/windows/); install any official release that includes kicad-cli. KiCad CLI is needed for native ERC/DRC and native exports, while PCB Sentinel's internal checks remain usable without it.
+- Accepts any working ngspice version bundled with KiCad or installed on the system. Only when no working ngspice is detected does it download the pinned ngspice 47 fallback, verify its SHA-256, and extract it under the current user's profile.
+- Saves PCB_SENTINEL_KICAD_CLI and PCB_SENTINEL_NGSPICE for the current Windows user and runs pcb-sentinel doctor.
 
-After setup, stop and restart the running `pcb-sentinel serve` process so it receives the updated environment. In the dashboard, open **Toolchain** and click **Run self-test**.
+After setup, stop and restart the running pcb-sentinel serve process so it receives the updated environment. In the dashboard, open **Toolchain** and click **Run self-test**.
 
-The KiCad self-test invokes the native schematic ERC and PCB DRC command entry points; it does **not** run them against an uploaded design. The ngspice self-test runs a generated RC transient and requires real waveform data. To test a specific ZIP, import it and run a project verification profile such as **Deep**; inspect the actual `native_erc`, `native_drc`, and `simulation` results. A toolchain smoke PASS is never a project release approval.
+The KiCad self-test probes schematic ERC and PCB DRC command entry points separately. If a build lacks one command, only that capability is BLOCKED; another available command and the rest of PCB Sentinel continue. A smoke PASS does **not** mean an uploaded design passed ERC or DRC. To test a specific ZIP, import it and run a project verification profile such as **Deep**; inspect the actual native_erc, native_drc, and simulation results.
+
+### KiCad release monitoring
+
+The .github/workflows/kicad-release-watch.yml workflow checks the official KiCad Windows stable-download page and release-notes feed once per week (and can be run manually). When the stable version or latest release/RC announcement changes, it opens a GitHub issue with links and the versions detected. It never upgrades users or blocks an installed version automatically. Scheduled runs activate once this workflow is merged into the repository's default branch.
 
 ## Docker
 
