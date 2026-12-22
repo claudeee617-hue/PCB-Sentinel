@@ -100,12 +100,7 @@ if (-not $ngspiceExe) {
     & $venvPython -m pip install --disable-pip-version-check py7zr
     if ($LASTEXITCODE -ne 0) { throw "Could not install the 7z extraction helper into the project .venv." }
     New-Item -ItemType Directory -Path $NgspiceHome -Force | Out-Null
-    $extractCode = @"
-import sys
-import py7zr
-with py7zr.SevenZipFile(sys.argv[1], "r") as archive:
-    archive.extractall(path=sys.argv[2])
-"@
+    $extractCode = 'import sys, py7zr; z=py7zr.SevenZipFile(sys.argv[1], "r"); z.extractall(path=sys.argv[2]); z.close()'
     & $venvPython -c $extractCode $archive $NgspiceHome
     if ($LASTEXITCODE -ne 0) { throw "Could not extract the verified ngspice 47 archive." }
     Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
