@@ -21,6 +21,7 @@ from ..engine import adapters as adapters_mod
 from ..engine import assistant as assistant_mod
 from ..engine import bundle as bundle_mod
 from ..engine import compare as compare_mod
+from ..engine import congestion as congestion_mod
 from ..engine import projects_admin as admin_mod
 from ..engine import repair as repair_mod
 from ..engine import toolkit as toolkit_mod
@@ -576,6 +577,17 @@ def _need_job(jid: str) -> dict:
 def compare_runs(a: str, b: str):
     """Run A (baseline) vs run B (candidate): new/resolved/worsened findings, coverage and gate transition."""
     return compare_mod.compare_runs(_need_job(a), _need_job(b))
+
+
+@app.get("/api/jobs/{jid}/congestion")
+def job_congestion(jid: str, cell_mm: float = Query(congestion_mod.DEFAULT_CELL_MM)):
+    """Read-only routing congestion grid from the parsed board IR."""
+    job = _need_job(jid)
+    board = (job.get("ir_summary") or {}).get("board")
+    try:
+        return {"congestion": congestion_mod.compute_heatmap(board, {"cell_mm": cell_mm})}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/assistant/status")
