@@ -28,3 +28,12 @@ def test_windows_setup_uses_powershell_51_safe_python_argument():
 def test_windows_setup_script_is_ascii_for_windows_powershell_51():
     script = (ROOT / "scripts" / "setup_windows_toolchain.ps1").read_text(encoding="utf-8")
     assert all(ord(character) < 128 for character in script)
+
+def test_windows_setup_discovers_kicad_from_registered_custom_install_location():
+    script = (ROOT / "scripts" / "setup_windows_toolchain.ps1").read_text(encoding="utf-8")
+    assert "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*" in script
+    assert "$installation.InstallLocation" in script
+    assert "$installation.DisplayIcon" in script
+    assert 'Join-Path $installRoot "bin\\kicad-cli.exe"' in script
+    assert 'Join-Path $iconDirectory "kicad-cli.exe"' in script
+    assert "No KiCad installer was opened." in script
