@@ -14,6 +14,7 @@ import tempfile
 from typing import Any
 
 from . import compare as compare_mod
+from . import deck as deck_mod
 from .toolkit import _board, _dist, _findings, _schematic
 
 ESTIMATED = "ANALYTICALLY_ESTIMATED"
@@ -626,17 +627,6 @@ def _detect_passive_circuits(passives: list[dict]) -> list[dict]:
     return circuits
 
 
-def _safe_spice_deck(title: str, lines: list[str]) -> str:
-    bad = re.compile(r"^\s*\.(control|endc|include|inc|lib|subckt|ends)\b", re.I)
-    clean = [title]
-    for ln in lines:
-        if "\n" in ln or "\r" in ln or bad.match(ln):
-            raise ValueError(f"unsafe SPICE line rejected: {ln!r}")
-        clean.append(ln)
-    clean.append(".end")
-    return "\n".join(clean) + "\n"
-
-
 def testbench_generator(job: dict) -> dict:
     """F11: generate safe, reviewable passive testbench templates from the schematic."""
     passives = _extract_passives_from_ir(job)
@@ -650,29 +640,17 @@ def testbench_generator(job: dict) -> dict:
     vin = _num(_opt(job, "supply_voltage_v"), 5.0) or 5.0
     out = []
     for c in circuits:
+        deck = deck_mod.passive_deck(c, vin=vin)
+        if not deck:
+            continue
         if c["type"] in ("rc_lowpass", "rl_lowpass"):
             r, x = c["R"], c["C"] if c["type"] == "rc_lowpass" else c["L"]
-            rname, xname = _safe_ref(r["ref"]), _safe_ref(x["ref"])
-            inp, outp = _safe_ref(c["input"]), _safe_ref(c["output"])
-            deck = _safe_spice_deck(f"* PCB Sentinel testbench: {c['type']} {c['id']}", [
-                f"V1 in 0 DC {vin:g} AC 1",
-                f"R1 in {outp} {r['value']:g}",
-                f"{'C1' if c['type'] == 'rc_lowpass' else 'L1'} {outp} 0 {x['value']:g}",
-                ".op", ".tran 1m 20m", ".print tran v(in) v(out)",
-            ])
             params = {"Vin_v": vin, "R_ohm": r["value"], ("C_F" if c["type"] == "rc_lowpass" else "L_H"): x["value"]}
             if c["type"] == "rc_lowpass":
                 params["cutoff_hz"] = round(1.0 / (2 * math.pi * r["value"] * x["value"]), 3)
         else:
             r1, r2 = c["R1"], c["R2"]
-            outp = _safe_ref(c["output"])
             vout = vin * r2["value"] / (r1["value"] + r2["value"])
-            deck = _safe_spice_deck(f"* PCB Sentinel testbench: divider {c['id']}", [
-                f"V1 in 0 DC {vin:g}",
-                f"R1 in {outp} {r1['value']:g}",
-                f"R2 {outp} 0 {r2['value']:g}",
-                ".op", ".print op v(out)",
-            ])
             params = {"Vin_v": vin, "R1_ohm": r1["value"], "R2_ohm": r2["value"], "vout_v": round(vout, 6)}
         out.append({"id": c["id"], "type": c["type"], "input_net": c["input"], "output_net": c["output"],
                     "parameters": params, "netlist": deck,

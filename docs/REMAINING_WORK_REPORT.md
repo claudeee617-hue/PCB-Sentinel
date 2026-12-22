@@ -26,7 +26,7 @@ Date: 2026-12-22. Base: `main` after PR #30 (`b014b9d`). Branch: `p2/v2-sim-and-
 | 2 | Accessibility pass | DONE | Audit fixes: visible focus ring verified with keyboard (2 px cyan), `aria-current="page"` and labels on nav, aria-labels on previously unnamed filters, repair checkboxes and JSON textareas, canvas roles/labels, reduced-motion CSS verified (`animation-name: none`), skip link already present. Automated browser audit across all 22 views found 0 unnamed buttons, 0 unlabeled fields, 0 canvas without accessible name. |
 | 3 | Cross-artifact checks | DONE (already on `main` via PR #7) | Verified `bom_vs_pcb` already compares BOM value/footprint vs PCB; `docs/CROSS_ARTIFACT_GAPS.md` updated. Remaining "schematic placement hints" gap is not implementable (schematic has no placement data). |
 | 4 | Net explorer | DONE | `toolkit.net_explorer` + `/api/jobs/{id}/net-explorer` + Dashboard **Net explorer** (summary KPIs, highlighted SVG board geometry, pads table, schematic pin connections). |
-| 5 | SPICE builder | NOT DONE | Left for Claude. Existing simulation check still uses project SPICE files; a tool-generated netlist builder with strict value validation is not implemented. |
+| 5 | SPICE builder | DONE | `engine/testbench.py` builds passive decks (RC/RL/LC/divider) from schematic values with finite/positive checks, an allow-list check of every generated line and no `.control`/`.include`/`.lib`. API: `GET /api/jobs/{id}/testbenches`; dashboard: **Testbenches**. Tests: `tests/test_testbench.py`. The simulation check still runs its own generated decks for scoring. |
 | 6 | BOM/datasheet assistant | DONE (local part) | `toolkit.bom_assistant` + `/api/jobs/{id}/bom-assistant` + Dashboard **BOM assistant**: local BOM/schematic/PCB consistency checks, missing MPN flags, compare supplied datasheet metadata (pin count, footprint/package, revision/page). No PDF extraction or network lookup (separate item by design). |
 | 7 | 3D viewer | DONE | Pure-canvas interactive 3D bounding-box viewer in Dashboard **3D viewer** using `/api/jobs/{id}/models3d`; no external library added. Exact STEP/WRL mesh rendering is left for Claude. |
 
@@ -54,7 +54,7 @@ Date: 2026-12-22. Base: `main` after PR #30 (`b014b9d`). Branch: `p2/v2-sim-and-
 
 Priority ordered:
 
-1. **P1.5 SPICE builder** — generate validated SPICE netlists from schematic values (finite/positive checks, clear model coverage), never accepting uploaded `.control`/`.include`/`.lib`. Add tests.
+1. **P1.5 SPICE builder — DONE** (`engine/testbench.py`, `/api/jobs/{id}/testbenches`, `tests/test_testbench.py`). Still open in that area: ngspice-backed Monte Carlo per sample and deeper models.
 2. **Real-tool verification** — run `bash scripts/setup_sandbox_tools.sh` as root, then `PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9 pytest -q` (expect 145 passed, 0 skipped) and a DemoBoard Deep verify. Confirm ngspice-backed simulation states (`SIMULATED`) for power-on, reset RC, I2C rise time and the existing RC low-pass. CI real-tools and Docker jobs were not run here.
 3. **ngspice-backed Monte Carlo / worst-case** — optionally run ngspice per corner/sample with a cap and timeout; keep analytical fallback and honest labels. This is performance-sensitive.
 4. **Deeper simulation models** — multi-node thermal coupling, actual differential-pair field solver or IBIS-like models, return-path/reference-plane solver, SPI/UART timing checks with declared bus capacitance/rise times, boot-strap polarity states. Keep physical claims out unless validated.

@@ -13,6 +13,7 @@ from ...ir import (
 from ...models import Finding
 from .base import Check, CheckContext, aggregate_state, finding, register, run_tool
 from .analysis import is_ground_net, is_power_net
+from .. import deck as deck_mod
 
 _SUFFIX = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9, "R": 1.0, "r": 1.0}
 
@@ -152,66 +153,14 @@ def _detect_circuits(passives):
     return circuits
 
 
-_FORBIDDEN_SPICE_RE = re.compile(r"(?im)^\s*\.(control|include|lib|inc)\b")
+_FORBIDDEN_SPICE_RE = deck_mod.FORBIDDEN
 _ABORT_MARKERS = ("timestep too small", "singular matrix", "doanalyses", "gmin stepping failed",
                   "source stepping failed", "simulation(s) aborted", "convergence")
 
 
-def _safe_num(v: float) -> str:
-    v = float(v)
-    if not math.isfinite(v) or v < 0:
-        raise ValueError("SPICE value must be finite and non-negative")
-    return f"{v:.12g}"
-
-
 def build_passive_netlist(circuit: dict, vin: float = 5.0, step_v: float = 1.0) -> str:
-    """Generate a passive testbench deck. Never includes uploaded .lib/.cir or .control."""
-    cid = re.sub(r"[^A-Za-z0-9_.-]", "_", str(circuit.get("id", "circuit")))[:60]
-    kind = circuit.get("type")
-    head = f"* PCB Sentinel generated passive testbench: {cid}\n"
-    if kind in ("rc_lowpass", "rc_highpass"):
-        r = float(circuit["R"]["value"]); c = float(circuit["C"]["value"])
-        if not (math.isfinite(r) and r > 0 and math.isfinite(c) and c > 0):
-            return ""
-        tau = r * c
-        tstop = max(5.0 * tau, 1e-6); tstep = tstop / 200.0
-        src = f"V1 in 0 PULSE(0 {_safe_num(step_v)} 0 1n 1n {_safe_num(tstop)} {_safe_num(2 * tstop)})\n"
-        if kind == "rc_lowpass":
-            body = f"R1 in out {_safe_num(r)}\nC1 out 0 {_safe_num(c)}\n"
-        else:
-            body = f"C1 in out {_safe_num(c)}\nR1 out 0 {_safe_num(r)}\n"
-        deck = head + src + body + f".tran {_safe_num(tstep)} {_safe_num(tstop)} 0 {_safe_num(tstep)}\n.print tran v(in) v(out)\n.end\n"
-    elif kind == "rl_lowpass":
-        r = float(circuit["R"]["value"]); l = float(circuit["L"]["value"])
-        if not (math.isfinite(r) and r > 0 and math.isfinite(l) and l > 0):
-            return ""
-        tau = l / r
-        tstop = max(5.0 * tau, 1e-6); tstep = tstop / 200.0
-        deck = (head +
-                f"V1 in 0 PULSE(0 {_safe_num(step_v)} 0 1n 1n {_safe_num(tstop)} {_safe_num(2 * tstop)})\n" +
-                f"R1 in out {_safe_num(r)}\nL1 out 0 {_safe_num(l)}\n" +
-                f".tran {_safe_num(tstep)} {_safe_num(tstop)} 0 {_safe_num(tstep)}\n.print tran v(in) v(out)\n.end\n")
-    elif kind == "lc_lowpass":
-        l = float(circuit["L"]["value"]); c = float(circuit["C"]["value"])
-        if not (math.isfinite(l) and l > 0 and math.isfinite(c) and c > 0):
-            return ""
-        f0 = 1.0 / (2.0 * math.pi * math.sqrt(l * c))
-        tstop = max(5.0 / max(f0, 1e-9), 1e-6); tstep = tstop / 200.0
-        deck = (head +
-                f"V1 in 0 PULSE(0 {_safe_num(step_v)} 0 1n 1n {_safe_num(tstop)} {_safe_num(2 * tstop)})\n" +
-                f"L1 in out {_safe_num(l)}\nC1 out 0 {_safe_num(c)}\n" +
-                f".tran {_safe_num(tstep)} {_safe_num(tstop)} 0 {_safe_num(tstep)}\n.print tran v(in) v(out)\n.end\n")
-    elif kind == "divider":
-        r1 = float(circuit["R1"]["value"]); r2 = float(circuit["R2"]["value"])
-        if not (math.isfinite(r1) and r1 > 0 and math.isfinite(r2) and r2 > 0 and math.isfinite(float(vin))):
-            return ""
-        deck = (head +
-                f"V1 in 0 DC {_safe_num(vin)}\nR1 in out {_safe_num(r1)}\nR2 out 0 {_safe_num(r2)}\n.op\n.end\n")
-    else:
-        return ""
-    if _FORBIDDEN_SPICE_RE.search(deck):
-        return ""
-    return deck
+    """Generate a passive testbench deck (all deck building lives in engine/deck.py)."""
+    return deck_mod.passive_deck(circuit, vin=vin, step_v=step_v)
 
 
 def _failure_kind(text: str) -> str:

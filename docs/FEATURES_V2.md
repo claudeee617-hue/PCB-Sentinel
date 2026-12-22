@@ -85,5 +85,5 @@ without real KiCad/ngspice tools (`tests/test_v2_sim_lab.py` covers simulation
 upgrades, P1 lab features and profile source citations). Related test files: `tests/test_insights.py`,
 `tests/test_toolkit.py`, `tests/test_congestion.py`, `tests/test_panelization.py`,
 `tests/test_eco.py`. See `docs/REMAINING_WORK_REPORT.md` for the v2.1 report and
-the handoff list for Claude (P1.5 SPICE builder, real-tool verification, 3D mesh
+the handoff list for Claude (ngspice-backed Monte Carlo, 3D mesh
 rendering, deeper simulation models, firmware execution, PDF extraction).
