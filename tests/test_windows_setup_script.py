@@ -36,33 +36,38 @@ def test_windows_setup_discovers_kicad_from_registered_custom_install_location()
     assert "$installation.DisplayIcon" in script
     assert 'Join-Path $installRoot "bin\\kicad-cli.exe"' in script
     assert 'Join-Path $iconDirectory "kicad-cli.exe"' in script
+    assert 'KiCadBase "*\\bin\\kicad-cli.exe"' in script
     assert "Start-Process $KiCadDownloadPage" in script
-    assert "install a supported KiCad 10.0.x release." in script
+    assert "any official release that includes kicad-cli" in script
 
-def test_windows_setup_accepts_only_kicad_10_0_0_through_10_0_9():
+
+def test_windows_setup_has_no_fixed_kicad_version_allowlist():
     script = (ROOT / "scripts" / "setup_windows_toolchain.ps1").read_text(encoding="utf-8")
-    assert '$minimumKiCadVersion = [version]"10.0.0"' in script
-    assert '$maximumKiCadVersion = [version]"10.0.9"' in script
-    assert r"'(?<!\d)10\.0\.\d+(?![\d.])'" in script
-    assert "$candidateVersion -ge $minimumKiCadVersion -and $candidateVersion -le $maximumKiCadVersion" in script
-    assert "KiCad is mandatory for Windows native verification." in script
-    assert "install a supported KiCad 10.0.x release" in script
+    assert r"'(?<!\d)(\d+\.\d+(?:\.\d+)?)(?![\d.])'" in script
+    assert "$availableKiCad | Sort-Object Version -Descending" in script
+    assert "minimumKiCadVersion" not in script
+    assert "maximumKiCadVersion" not in script
+    assert "10.0.0 through 10.0.9" not in script
+    assert "KiCad 10.0.x release" not in script
 
 
-def test_windows_setup_version_range_acceptance_examples():
+def test_windows_setup_version_detection_accepts_old_current_and_future_releases():
     import re
 
-    version_pattern = re.compile(r"(?<!\d)10\.0\.\d+(?![\d.])")
+    version_pattern = re.compile(r"(?<!\d)(\d+\.\d+(?:\.\d+)?)(?![\d.])")
 
-    def accepted(output):
+    def detected(output):
         match = version_pattern.search(output)
-        if not match:
-            return False
-        version = tuple(int(part) for part in match.group().split("."))
-        return (10, 0, 0) <= version <= (10, 0, 9)
+        return match.group(1) if match else None
 
-    for patch in range(10):
-        assert accepted("KiCad " + f"10.0.{patch}")
-    for version in ("9.0.3", "10.1.0", "10.0.10", "11.0.0"):
-        assert not accepted("KiCad " + version)
+    for version in ("7.0.11", "8.0.0", "9.0.3", "10.0.10", "10.1.0", "11.0.0", "12.2.3"):
+        assert detected("KiCad " + version) == version
+    assert detected("KiCad 11.0.0-rc1") == "11.0.0"
 
+
+def test_windows_setup_accepts_any_reported_ngspice_version_and_keeps_verified_fallback():
+    script = (ROOT / "scripts" / "setup_windows_toolchain.ps1").read_text(encoding="utf-8")
+    assert r"candidateOutput -match '(?i)ngspice[- ]?\d+(?:\.\d+)*'" in script
+    assert r"ngspiceVersionOutput -notmatch '(?i)ngspice[- ]?\d+(?:\.\d+)*'" in script
+    assert "Get-FileHash" in script
+    assert "ngspice-47_64.7z/download" in script
