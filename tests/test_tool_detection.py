@@ -129,13 +129,13 @@ def test_windows_detection_finds_kicad_10_and_ngspice_without_path(tmp_path, mon
 def test_windows_explicit_override_wins_and_broken_override_stays_blocked(tmp_path, monkeypatch):
     from pcb_sentinel import tools as tools_mod
 
-    explicit = _script(tmp_path, "chosen-kicad-cli.exe", 'echo "9.0.3"\n')
+    explicit = _script(tmp_path, "chosen-kicad-cli.exe", 'echo "10.0.5"\n')
     auto = _script(tmp_path, "auto-kicad-cli.exe", 'echo "10.0.9"\n')
     monkeypatch.setattr(tools_mod, "_is_windows", lambda: True)
     monkeypatch.setattr(tools_mod, "windows_tool_candidates", lambda _name, environ=None: [str(auto)])
     monkeypatch.setattr(tools_mod.shutil, "which", lambda _name: None)
     monkeypatch.setenv("PCB_SENTINEL_KICAD_CLI", str(explicit))
-    assert tools_mod.detect_toolchain()["kicad-cli"]["version"] == "9.0.3"
+    assert tools_mod.detect_toolchain()["kicad-cli"]["version"] == "10.0.5"
 
     monkeypatch.setenv("PCB_SENTINEL_KICAD_CLI", str(tmp_path / "missing.exe"))
     result = tools_mod.detect_toolchain()["kicad-cli"]
@@ -157,3 +157,39 @@ def test_windows_standard_kicad_10_precedes_older_path_entry(tmp_path, monkeypat
     monkeypatch.delenv("PCB_SENTINEL_NGSPICE", raising=False)
 
     assert tools_mod.detect_toolchain()["kicad-cli"]["version"] == "10.0.9"
+
+def test_windows_requires_kicad_10_0_0_through_10_0_9(tmp_path, monkeypatch):
+    from pcb_sentinel import tools as tools_mod
+
+    monkeypatch.setattr(tools_mod, "_is_windows", lambda: True)
+    monkeypatch.setattr(tools_mod.shutil, "which", lambda _name: None)
+    monkeypatch.delenv("PCB_SENTINEL_KICAD_CLI", raising=False)
+    monkeypatch.delenv("PCB_SENTINEL_NGSPICE", raising=False)
+
+    for version in ("9.0.3", "10.1.0", "10.0.10", "11.0.0"):
+        candidate = _script(tmp_path, "kicad-" + version.replace(".", "-") + ".exe", f'echo "{version}"\n')
+        monkeypatch.setattr(tools_mod, "windows_tool_candidates", lambda _name, environ=None, path=str(candidate): [path])
+        detected = tools_mod.detect_toolchain()["kicad-cli"]
+        assert detected["available"] is False
+        assert detected["state"] == "BLOCKED"
+        assert detected["version"] == version
+        assert "10.0.0 through 10.0.9" in detected["note"]
+
+
+def test_windows_accepts_every_kicad_10_0_patch_from_zero_through_nine(tmp_path, monkeypatch):
+    from pcb_sentinel import tools as tools_mod
+
+    monkeypatch.setattr(tools_mod, "_is_windows", lambda: True)
+    monkeypatch.setattr(tools_mod.shutil, "which", lambda _name: None)
+    monkeypatch.delenv("PCB_SENTINEL_KICAD_CLI", raising=False)
+    monkeypatch.delenv("PCB_SENTINEL_NGSPICE", raising=False)
+
+    for patch in range(10):
+        version = f"10.0.{patch}"
+        candidate = _script(tmp_path, "kicad-" + version.replace(".", "-") + ".exe", f'echo "{version}"\n')
+        monkeypatch.setattr(tools_mod, "windows_tool_candidates", lambda _name, environ=None, path=str(candidate): [path])
+        detected = tools_mod.detect_toolchain()["kicad-cli"]
+        assert detected["available"] is True
+        assert detected["state"] == "AVAILABLE"
+        assert detected["version"] == version
+
