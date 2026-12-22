@@ -5,8 +5,21 @@ import { drawWaveform, drawDrillMap } from "./charts";
 import { bindBoard3D } from "./viewer3d";
 import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapters, mountAssistant, P2_NAV_ICONS } from "./p2";
 import { initPanel, panelView, bindPanel } from "./panel";
+import { initPalette } from "./palette";
 
 installAuthedDownloads();
+initPalette(() => [
+  ...VIEWS.map(([id, label]) => ({
+    id: "view-" + id, label, group: "Go to view", hint: S.view === id ? "current view" : "",
+    disabledReason: needsJob(id) && !S.jobId ? "needs a verification run" : undefined,
+    run: () => setView(id),
+  })),
+  ...(S.projects || []).slice(0, 8).map((p: any) => ({
+    id: "proj-" + p.id, label: "Open " + p.name, group: "Recent projects", hint: String(p.created_at || "").replace("T", " ").slice(0, 16),
+    run: () => { openProject(p.id); },
+  })),
+  { id: "act-import", label: "Import a new project", group: "Actions", hint: "upload a KiCad ZIP", run: () => setView("import") },
+]);
 import { initHeatmap, heatmapView, bindHeatmap } from "./heatmap";
 
 const ICON_PATHS: Record<string, string> = {
@@ -453,6 +466,35 @@ function findingDetail(f: any) {
   </div>`;
 }
 
+function verdictHero(job: any, gate: string, gcls: string): string {
+  const checks = job.checks || [];
+  const ran = checks.filter((c: any) => c.state !== "NOT_RUN").length;
+  const clean = checks.filter((c: any) => c.state === "PASS").length;
+  const p = ran ? Math.round((clean / ran) * 100) : 0;
+  const fc: Record<string, number> = {};
+  for (const f of S.findings) fc[f.state] = (fc[f.state] || 0) + 1;
+  const errors = fc.FAIL || 0, warns = fc.WARNING || 0;
+  const blocked = (fc.BLOCKED || 0) + (fc.INCONCLUSIVE || 0) + (fc.UNSUPPORTED || 0);
+  const word = gcls === "PASS" ? "No blockers found" : gcls === "HOLD" ? "Release on hold" : "Needs review";
+  return `<section class="verdict v-${gcls}" aria-label="Release gate">
+    <div class="ring" style="--p:${p}" role="img" aria-label="${clean} of ${ran} checks ran clean"><span class="ring-n">${p}<small>%</small></span><span class="ring-l">clean</span></div>
+    <div class="verdict-body">
+      <div class="verdict-word">${word}</div>
+      <div class="verdict-gate">${esc(gate)}</div>
+      <p class="verdict-why">${esc(job.gate_reason || "")}</p>
+      <div class="verdict-chips">
+        <span class="chip c-err"><b>${errors}</b> errors</span>
+        <span class="chip c-warn"><b>${warns}</b> warnings</span>
+        <span class="chip c-blk"><b>${blocked}</b> not verified</span>
+      </div>
+      <div class="verdict-actions">
+        <button class="primary small" data-scroll="findings-card">Review findings</button>
+        <button class="ghost small" data-goto="reports">Open reports</button>
+      </div>
+    </div>
+  </section>`;
+}
+
 function resultsView() {
   const job = S.job;
   if (!job) return `<h1>Results</h1><p class="sub">No job loaded.</p>`;
@@ -467,7 +509,7 @@ function resultsView() {
   return `
   <h1>Results &middot; ${esc(S.project?.name || "")}</h1>
   <p class="sub">Job <span class="mono">${esc(job.id)}</span> &middot; profile <b>${esc(job.profile)}</b> &middot; ${esc(job.status)}</p>
-  ${gate && gate !== "RUNNING" ? `<div class="gate gate-${gcls}">${esc(gate)}<small>${esc(job.gate_reason || "")}</small></div>` : ""}
+  ${gate && gate !== "RUNNING" ? verdictHero(job, gate, gcls) : ""}
   ${(() => {
     const checks = job.checks || [];
     const fc: Record<string, number> = {};
@@ -496,7 +538,7 @@ function resultsView() {
     <div class="muted small" style="margin-top:8px">Checks ran: ${cov.checks_ran ?? 0} / ${cov.checks_selected ?? 0}. ${esc(cov.note || "")}</div>
   </div>
   <div class="row">
-    <div class="card col">
+    <div class="card col" id="findings-card">
       <h2>Findings</h2>
       <div class="toolbar">
         <select id="fstate"><option value="">All states</option>${["FAIL", "WARNING", "BLOCKED", "INCONCLUSIVE", "PASS", "NOT_APPLICABLE", "UNSUPPORTED", "NOT_RUN"].map((s) => `<option ${S.filter.state === s ? "selected" : ""}>${s}</option>`).join("")}</select>
@@ -902,7 +944,7 @@ function render() {
     return `<span class="toolchip ${t.available ? "on" : "off"}" title="${esc(t.note || t.version || k)}"><i></i>${esc(k)} &middot; ${esc(v)}</span>`;
   }).join("");
   const currentLabel = VIEWS.find((v) => v[0] === S.view)?.[1] || "";
-  const topbar = `<div class="topbar"><div class="crumb"><span class="slash">/</span><b>${esc(S.project?.name || "No project")}</b><span class="slash">/</span><span>${esc(currentLabel)}</span></div>${toolChips}${S.jobId ? `<span class="toolchip on"><i></i>job ${esc(S.jobId)}</span>` : ""}</div>`;
+  const topbar = `<div class="topbar"><div class="crumb"><span class="slash">/</span><b>${esc(S.project?.name || "No project")}</b><span class="slash">/</span><span>${esc(currentLabel)}</span></div><button class="palette-trigger" data-open-palette aria-label="Open command palette (Control K)"><span>Jump to&hellip;</span><kbd>Ctrl K</kbd></button>${toolChips}${S.jobId ? `<span class="toolchip on"><i></i>job ${esc(S.jobId)}</span>` : ""}</div>`;
   const app = $("#app")!;
   app.innerHTML = `<div class="sidebar">\n      <div class="brand">${LOGO}
       <div class="logo">PCB <span>Sentinel</span><small>verification cockpit &middot; v1.4.0</small></div></div>
@@ -936,6 +978,11 @@ function renderLive() {
 }
 
 function bind() {
+  $$("[data-goto]").forEach((b) => b.addEventListener("click", () => setView(b.dataset.goto!)));
+  $$("[data-scroll]").forEach((b) => b.addEventListener("click", () => {
+    const t = document.getElementById(b.dataset.scroll!);
+    if (t) { t.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); t.setAttribute("tabindex", "-1"); (t as HTMLElement).focus({ preventScroll: true }); }
+  }));
   $$("[data-nav]").forEach((b) => b.addEventListener("click", () => { S.view = (b as HTMLElement).dataset.nav; render(); }));
   $$("[data-open-project]").forEach((b) => b.addEventListener("click", async () => { await openProject((b as HTMLElement).dataset.openProject!); }));
   $$("[data-open-job]").forEach((b) => b.addEventListener("click", async () => { await loadJob((b as HTMLElement).dataset.openJob!, true); }));
