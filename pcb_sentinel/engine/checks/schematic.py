@@ -10,15 +10,30 @@ from ...models import Finding
 from .base import Check, aggregate_state, finding, register, run_tool
 
 
+def _native_violation_schema_issue(violation, location: str) -> str:
+    if not isinstance(violation, dict):
+        return f"{location} is not a violation object."
+    for key, expected in (("type", str), ("description", str), ("severity", str), ("items", list)):
+        if not isinstance(violation.get(key), expected):
+            return f"{location} is missing a valid {key} field."
+    return ""
+
+
 def native_erc_schema_issue(data) -> str:
     """Reject unknown report shapes rather than silently treating them as zero violations."""
     if not isinstance(data, dict) or not isinstance(data.get("sheets"), list):
         return "ERC JSON report is missing the required sheets array."
     if not data["sheets"]:
         return "ERC JSON report contains no sheet records."
-    for index, sheet in enumerate(data["sheets"]):
+    for sheet_index, sheet in enumerate(data["sheets"]):
         if not isinstance(sheet, dict) or not isinstance(sheet.get("violations"), list):
-            return f"ERC JSON sheet {index} is missing the required violations array."
+            return f"ERC JSON sheet {sheet_index} is missing the required violations array."
+        for violation_index, violation in enumerate(sheet["violations"]):
+            issue = _native_violation_schema_issue(
+                violation, f"ERC JSON sheet {sheet_index} violation {violation_index}"
+            )
+            if issue:
+                return issue
     return ""
 
 
