@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import os
 import re
 import shutil
@@ -185,112 +186,6 @@ def detect_toolchain() -> dict:
     tools["ngspice"] = info
 
     return {k: v.to_dict() for k, v in tools.items()}
-
-
-
-def _run_cli_smoke(path: str, args: list[str], timeout: float = 15.0) -> dict:
-    """Run one bounded CLI capability query without invoking a shell."""
-    try:
-        proc = subprocess.run([path, *args], capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return {"state": "BLOCKED", "returncode": None, "note": f"Command timed out after {timeout:g}s"}
-    except OSError as exc:
-        return {"state": "BLOCKED", "returncode": None, "note": f"Could not execute command: {exc}"}
-    output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-    if proc.returncode == 0:
-        return {"state": "PASS", "returncode": proc.returncode, "note": "CLI command accepted"}
-    return {
-        "state": "BLOCKED",
-        "returncode": proc.returncode,
-        "note": (output.splitlines()[0][:240] if output else f"Command exited with code {proc.returncode}"),
-    }
-
-
-def run_toolchain_self_test() -> dict:
-    """Re-detect and exercise local tools; this is not a project ERC/DRC verdict."""
-    from datetime import datetime, timezone
-    from .engine.checks.simulation import _ngspice_circuit
-
-    detected = detect_toolchain()
-    results: dict[str, dict] = {}
-
-    kicad = detected.get("kicad-cli", {})
-    kresult = {
-        "state": "BLOCKED",
-        "available": bool(kicad.get("available")),
-        "version": kicad.get("version", ""),
-        "path": kicad.get("path", ""),
-        "checks": {},
-        "note": kicad.get("note", "kicad-cli is not available"),
-    }
-    if kicad.get("available"):
-        reason = native_checks_unsupported_reason(kicad)
-        if reason:
-            kresult["note"] = reason
-        else:
-            kpath = kicad["path"]
-            kresult["checks"] = {
-                "schematic_erc_cli": _run_cli_smoke(kpath, ["sch", "erc", "--help"]),
-                "pcb_drc_cli": _run_cli_smoke(kpath, ["pcb", "drc", "--help"]),
-            }
-            if all(v["state"] == "PASS" for v in kresult["checks"].values()):
-                kresult["state"] = "PASS"
-                kresult["note"] = (
-                    "KiCad ERC/DRC command entry points are executable. "
-                    "This does not mean an uploaded design has passed ERC or DRC."
-                )
-            else:
-                failures = [f"{key}: {value['note']}" for key, value in kresult["checks"].items()
-                            if value["state"] != "PASS"]
-                kresult["note"] = "; ".join(failures)
-    results["kicad-cli"] = kresult
-
-    ng = detected.get("ngspice", {})
-    nresult = {
-        "state": "BLOCKED",
-        "available": bool(ng.get("available")),
-        "version": ng.get("version", ""),
-        "path": ng.get("path", ""),
-        "simulation": {"state": "BLOCKED"},
-        "note": ng.get("note", "ngspice is not available"),
-    }
-    if ng.get("available"):
-        circuit = {
-            "id": "pcb_sentinel_toolchain_smoke",
-            "type": "rc_lowpass",
-            "R": {"value": 1000.0},
-            "C": {"value": 1e-7},
-        }
-        ok, waveform, log, failure = _ngspice_circuit(
-            ng["path"], circuit, vin=1.0, step_v=1.0, timeout=30.0
-        )
-        points = len((waveform or {}).get("time", []))
-        signals = (waveform or {}).get("signals", {})
-        has_output = points >= 2 and len(signals.get("v(out)", [])) == points
-        if ok and has_output:
-            nresult["state"] = "PASS"
-            nresult["simulation"] = {"state": "PASS", "circuit": "generated RC low-pass", "waveform_points": points}
-            nresult["note"] = "ngspice ran a generated RC transient and returned waveform data."
-        else:
-            detail = (log or failure or "ngspice returned no usable waveform")[-500:]
-            nresult["simulation"] = {"state": "BLOCKED", "failure_kind": failure, "waveform_points": points}
-            nresult["note"] = detail
-    results["ngspice"] = nresult
-
-    states = [value["state"] for value in results.values()]
-    overall = "PASS" if all(state == "PASS" for state in states) else (
-        "BLOCKED" if all(state == "BLOCKED" for state in states) else "PARTIAL"
-    )
-    return {
-        "checked_at": datetime.now(timezone.utc).isoformat(),
-        "overall_state": overall,
-        "tools": results,
-        "scope_note": (
-            "Toolchain self-test only. KiCad command smoke tests do not validate an uploaded board; "
-            "run a project verification profile for actual ERC, DRC and project-derived simulation results."
-        ),
-    }
-
 
 
 
