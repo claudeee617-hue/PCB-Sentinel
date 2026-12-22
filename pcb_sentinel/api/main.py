@@ -23,6 +23,9 @@ from ..engine import assistant as assistant_mod
 from ..engine import bundle as bundle_mod
 from ..engine import compare as compare_mod
 from ..engine import panel as panel_mod
+
+
+from ..engine import eco as eco_mod
 from ..engine import projects_admin as admin_mod
 from ..engine import repair as repair_mod
 from ..engine import testbench as testbench_mod
@@ -633,6 +636,12 @@ def _need_job(jid: str) -> dict:
 def compare_runs(a: str, b: str):
     """Run A (baseline) vs run B (candidate): new/resolved/worsened findings, coverage and gate transition."""
     return compare_mod.compare_runs(_need_job(a), _need_job(b))
+
+
+@app.get("/api/eco")
+def get_eco(a: str, b: str):
+    """Draft engineering-change list between baseline run A and candidate run B. Read-only."""
+    return eco_mod.build_eco(_need_job(a), _need_job(b))
 
 
 @app.get("/api/assistant/status")
