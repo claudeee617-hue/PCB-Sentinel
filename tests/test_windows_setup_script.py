@@ -17,3 +17,9 @@ def test_windows_setup_only_persists_user_scoped_tool_overrides():
     assert '[Environment]::SetEnvironmentVariable("PCB_SENTINEL_NGSPICE", $ngspiceExe, "User")' in script
     assert "Invoke-Expression" not in script
     assert "Start-Process" in script
+
+def test_windows_setup_uses_multiline_python_extraction_command():
+    script = (ROOT / "scripts" / "setup_windows_toolchain.ps1").read_text(encoding="utf-8")
+    assert '$extractCode = @"' in script
+    assert 'with py7zr.SevenZipFile(sys.argv[1], "r") as archive:' in script
+    assert "archive.extractall(path=sys.argv[2])" in script
