@@ -22,6 +22,7 @@ from ..engine import adapters as adapters_mod
 from ..engine import assistant as assistant_mod
 from ..engine import bundle as bundle_mod
 from ..engine import compare as compare_mod
+from ..engine import panel as panel_mod
 from ..engine import projects_admin as admin_mod
 from ..engine import repair as repair_mod
 from ..engine import testbench as testbench_mod
@@ -737,6 +738,30 @@ def datasheet_verify(jid: str, did: str, body: DatasheetVerifyBody):
     rec["verified"] = bool(body.verified)
     p.write_text(json.dumps(rec, indent=2), encoding="utf-8")
     return {"datasheet": rec}
+
+
+@app.get("/api/jobs/{jid}/panelization")
+def job_panelization(
+    jid: str,
+    count_x: int = Query(1),
+    count_y: int = Query(1),
+    rail_mm: float = Query(panel_mod.DEFAULT_RAIL_MM),
+    gap_mm: float = Query(panel_mod.DEFAULT_GAP_MM),
+    max_panel_mm: float | None = Query(None),
+    fiducials: bool = Query(True),
+    tooling_holes: bool = Query(True),
+):
+    """Read-only panel preview from the parsed board outline. Never changes board files."""
+    job = _need_job(jid)
+    board = (job.get("ir_summary") or {}).get("board")
+    try:
+        plan = panel_mod.plan_panel(board, {
+            "count_x": count_x, "count_y": count_y, "rail_mm": rail_mm, "gap_mm": gap_mm,
+            "max_panel_mm": max_panel_mm, "fiducials": fiducials, "tooling_holes": tooling_holes,
+        })
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"panelization": plan}
 
 
 class RenameBody(BaseModel):

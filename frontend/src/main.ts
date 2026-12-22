@@ -4,6 +4,7 @@ import { mountBoard, findingXY } from "./boardView";
 import { drawWaveform, drawDrillMap } from "./charts";
 import { bindBoard3D } from "./viewer3d";
 import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapters, mountAssistant, P2_NAV_ICONS } from "./p2";
+import { initPanel, panelView, bindPanel } from "./panel";
 
 installAuthedDownloads();
 
@@ -14,6 +15,7 @@ const ICON_PATHS: Record<string, string> = {
   results: '<path d="M12 3 5 6v6c0 4 3 6.5 7 9 4-2.5 7-5 7-9V6z"/><path d="m9 12 2 2 4-4"/>',
   board: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
   manufacturing: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M3 12h18"/>',
   assembly: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   datasheets: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 12h6M9 16h4"/>',
   simulation: '<path d="M3 12c2 0 2-6 4-6s2 12 4 12 2-10 4-10 2 4 6 4"/>',
@@ -101,6 +103,7 @@ const VIEWS = [
   ["nets", "Net explorer"],
   ["viewer3d", "3D viewer"],
   ["manufacturing", "Gerber & drill"],
+  ["panel", "Panelization"],
   ["assembly", "BOM & placement"],
   ["bomassist", "BOM assistant"],
   ["datasheets", "Datasheet PDF"],
@@ -112,7 +115,7 @@ const VIEWS = [
 ];
 
 function needsJob(v: string) {
-  return ["live", "results", "board", "nets", "viewer3d", "manufacturing", "assembly", "simulation", "reports", "compare", "bomassist", "testbench", "datasheets"].includes(v) || (v === "history" && !S.project);
+  return ["live", "results", "board", "nets", "viewer3d", "manufacturing", "assembly", "simulation", "reports", "compare", "bomassist", "testbench", "datasheets", "panel"].includes(v) || (v === "history" && !S.project);
 }
 
 function badge(state: string) {
@@ -874,6 +877,7 @@ function render() {
     case "nets": mainHtml = netExplorerView(); break;
     case "viewer3d": mainHtml = viewer3DView(); break;
     case "manufacturing": mainHtml = manufacturingView(); break;
+    case "panel": mainHtml = panelView(); break;
     case "assembly": mainHtml = assemblyView(); break;
     case "bomassist": mainHtml = bomAssistantView(); break;
     case "datasheets": mainHtml = datasheetsView(); break;
@@ -905,6 +909,7 @@ function render() {
     <div class="main" id="mainwrap">${topbar}<div class="content view-enter" id="main">${mainHtml}</div></div>`;
   bind();
   if (S.view === "compare") bindCompare();
+  if (S.view === "panel") bindPanel();
   if (S.view === "history") bindHistory();
   runAnimations($("#main") || document);
   if (S.view === "simulation") drawSim();
@@ -1289,4 +1294,5 @@ initP2({
   openJob: (jid: string) => loadJob(jid, true),
   openProject, refreshProjects, confirmModal,
 });
+initPanel({ S, render });
 boot();
