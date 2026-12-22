@@ -21,6 +21,7 @@ from .base import Check, aggregate_state, finding, register
 MAX_FINDINGS = 100
 DEFAULT_SILK_PAD_MARGIN = 0.0  # extra keep-off distance from the mask opening, mm
 TEXT_ADVANCE = 0.8  # estimated glyph advance / cap height for the KiCad stroke font
+DEFAULT_MIN_TEXT_HEIGHT = 0.8  # mm; generic rule of thumb, override with options["min_silk_text_height_mm"]
 
 
 def _rot_pt(x: float, y: float, deg: float) -> tuple[float, float]:
@@ -155,7 +156,24 @@ class SilkWidthCheck(Check):
                     repair_tier="B", repair_action=f"fix_silk_width:{it.line}:{req:.4f}:line",
                     confidence="high", artifact="pcb", source_file=b.file, source_line=it.line))
         texts_checked = 0
+        min_h = float(ctx.options.get("min_silk_text_height_mm", DEFAULT_MIN_TEXT_HEIGHT))
+        short = 0
         for t in texts:
+            if t.height < min_h - 1e-6:
+                short += 1
+                if len(findings) < MAX_FINDINGS:
+                    owner = f" on {t.ref}" if t.ref else ""
+                    label = t.text if len(t.text) <= 24 else t.text[:23] + "…"
+                    findings.append(finding(
+                        self.id, f"Silkscreen text height {t.height:g} mm below {min_h:g} mm minimum{owner}",
+                        state=WARNING, severity=WARNING, category="manufacturing",
+                        explanation=f"{t.kind} text '{label}' on {t.layer}{owner} is {t.height:g} mm tall.",
+                        why_it_matters="Very small silkscreen text is hard to read and may fill in at the fab.",
+                        refs={"x": t.x, "y": t.y, "layer": t.layer, "ref": t.ref, "text": t.text},
+                        observed=round(t.height, 4), expected=min_h, unit="mm",
+                        evidence=f"font size from the .kicad_pcb; {min_h:g} mm is a general rule of thumb, not a verified fab limit",
+                        suggested_fix="Enlarge the text if space allows, or hide it.",
+                        repair_tier="B", confidence="medium", artifact="pcb", source_file=b.file, source_line=t.line))
             if t.width <= 0:
                 unknown += 1
                 continue
@@ -179,11 +197,14 @@ class SilkWidthCheck(Check):
                     confidence="high", artifact="pcb", source_file=b.file, source_line=t.line))
         state = aggregate_state(findings, PASS)
         msg = f"{len(b.silk)} silkscreen graphics and {texts_checked} text items checked, {total} below minimum width"
+        if short:
+            msg += f"; {short} text items below {min_h:g} mm height"
         if unknown:
-            msg += f"; {unknown} had no stated width and were skipped"
+            msg += f"; {unknown} had no stated width, so width was not checked for them"
         return self.result(state, findings, msg,
                            {"checked": len(b.silk) + texts_checked, "violations": total, "width_unknown": unknown,
-                            "text_analysed": True, "texts_checked": texts_checked},
+                            "text_analysed": True, "texts_checked": texts_checked,
+                            "height_violations": short, "min_text_height_mm": min_h},
                            units=len(b.silk) + texts_checked, artifacts=["pcb"])
 
 

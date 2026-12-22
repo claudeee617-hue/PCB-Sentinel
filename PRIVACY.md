@@ -12,7 +12,7 @@ PCB Sentinel is local-first: it runs on your own machine and works on files you 
 
 ## What leaves your machine
 - **Nothing.** The application code makes no outbound network request at all. There is no telemetry, analytics, crash reporting, update check, CDN, web font or other third-party request. The dashboard loads only files served by your own server.
-- **Ask Sentinel** is local-only: it answers from the recorded findings of the run, makes no network call and needs no API key. There is no cloud or paid provider mode.
+- **Ask Sentinel** is local-only: it answers from the recorded findings of the run, makes no network call and needs no API key.
 - KiCad (`kicad-cli`) and ngspice are run as local programs on your machine.
 
 ## Deleting your data

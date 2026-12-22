@@ -10,7 +10,26 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq && apt-get install -y -qq --no-install-recommends ngspice
 
 Q=/opt/qapt; R=/opt/kc9
-rm -rf "$Q" "$R"; mkdir -p "$Q/state/lists/partial" "$Q/cache/archives/partial" "$R"; : > "$Q/status"
+
+# The kicad-cli-9 wrapper bind-mounts /tmp, /home, /mnt, /proc and /dev inside $R. Deleting $R while they
+# are still mounted would delete the real files, so unmount everything first and stop if anything remains.
+mounts_under() {
+  # mountinfo field 5 is the mount point; deepest paths first
+  awk -v p="$1/" 'index($5, p) == 1 { print $5 }' /proc/self/mountinfo | sort -r
+}
+unmount_under() {
+  [ -r /proc/self/mountinfo ] || { echo "ERROR: cannot read the mount table; refusing to delete $1" >&2; return 1; }
+  dir=$(realpath -m "$1")
+  mounts_under "$dir" | while IFS= read -r m; do
+    mount --make-rprivate "$m" 2>/dev/null || true   # never propagate the unmount back to the source
+    umount "$m" || true
+  done
+  if [ -n "$(mounts_under "$dir")" ]; then
+    echo "ERROR: still mounted under $1; refusing to delete it:" >&2; mounts_under "$dir" >&2; return 1
+  fi
+}
+unmount_under "$R"
+rm -rf --one-file-system "$Q" "$R"; mkdir -p "$Q/state/lists/partial" "$Q/cache/archives/partial" "$R"; : > "$Q/status"
 echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu questing main universe" > "$Q/sources.list"
 cat > "$Q/apt.conf" <<CONF
 Dir::State "$Q/state"; Dir::State::status "$Q/status"; Dir::Cache "$Q/cache";
@@ -28,6 +47,20 @@ cat > /usr/local/bin/kicad-cli-9 <<'WRAP'
 # (unshare -Urm), so chroot works on CI runners without sudo.
 set -eu
 R=/opt/kc9
+# Relative paths do not resolve inside the chroot (it starts at /), so make file arguments absolute first.
+n=$#; prev=""
+while [ "$n" -gt 0 ]; do
+  a=$1; shift; orig=$a
+  case "$prev" in
+    -o|--output) a=$(realpath -m -- "$a") ;;
+    *) case "$a" in
+         --output=*) a="--output=$(realpath -m -- "${a#--output=}")" ;;
+         /*|-*) ;;
+         *.*|*/*) if [ -e "$a" ]; then a=$(realpath -- "$a"); fi ;;
+       esac ;;
+  esac
+  set -- "$@" "$a"; prev=$orig; n=$((n-1))
+done
 if [ "$(id -u)" -eq 0 ]; then
   for m in /tmp /home /mnt /proc /dev; do
     mountpoint -q "$R$m" 2>/dev/null || {
