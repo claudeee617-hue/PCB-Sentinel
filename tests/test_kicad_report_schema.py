@@ -12,7 +12,7 @@ def test_erc_report_requires_sheet_and_violation_arrays_and_records():
     assert "sheets array" in native_erc_schema_issue({"report": []})
     assert "no sheet records" in native_erc_schema_issue({"sheets": []})
     assert "violations array" in native_erc_schema_issue({"sheets": [{"items": []}]})
-    assert "valid severity" in native_erc_schema_issue({"sheets": [{"violations": [{"type": "x"}]}]})
+    assert "valid severity" in native_erc_schema_issue({"sheets": [{"violations": [{"type": "x", "description": "bad record", "items": []}]}]})
 
 
 def test_drc_report_requires_all_expected_arrays_and_valid_records():
