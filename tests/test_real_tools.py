@@ -1,4 +1,4 @@
-"""Tests that use the real kicad-cli / ngspice when installed (skipped otherwise), plus version gating."""
+"""Real-tool tests are gated by actual CLI capabilities, not KiCad version numbers."""
 from __future__ import annotations
 
 import shutil
@@ -19,11 +19,9 @@ def _run_deep(sample_zip, tmp_path):
     return {c.check_id: c for c in checks}, tc
 
 
-def test_kicad7_is_gated_without_running_missing_commands():
-    assert "no `pcb drc`" in native_checks_unsupported_reason({"version": "7.0.11"})
-    assert native_checks_unsupported_reason({"version": "8.0.4"}) == ""
-    assert native_checks_unsupported_reason({"version": "9.0.3"}) == ""
-    assert native_checks_unsupported_reason({"version": ""}) == ""  # unknown: let the tool speak
+def test_kicad_version_alone_does_not_block_native_checks():
+    for version in ("7.0.11", "8.0.4", "9.0.3", "10.0.10", "10.1.0", "11.0.0", "12.0.0", ""):
+        assert native_checks_unsupported_reason({"version": version}) == ""
 
 
 @pytest.fixture()
@@ -46,21 +44,23 @@ def test_real_ngspice_runs_rc_circuit(sample_zip, tmp_path, real_tools):
     assert sim.metrics["ngspice_failures"] == 0 and sim.metrics["spice_timeout_s"] == 60.0
 
 
-def _kicad_major():
-    import re
+def _kicad_cli_has_native_checks():
     import subprocess
+
     exe = REAL_KICAD_CLI or shutil.which("kicad-cli")
     if not exe:
-        return 0
-    try:
-        out = subprocess.run([exe, "version"], capture_output=True, text=True, timeout=10).stdout
-    except Exception:
-        return 0
-    m = re.match(r"\s*(\d+)\.", out)
-    return int(m.group(1)) if m else 0
+        return False
+    for args in (["sch", "erc", "--help"], ["pcb", "drc", "--help"]):
+        try:
+            result = subprocess.run([exe, *args], capture_output=True, text=True, timeout=10)
+        except Exception:
+            return False
+        if result.returncode != 0:
+            return False
+    return True
 
 
-@pytest.mark.skipif(_kicad_major() < 8, reason="needs kicad-cli 8+ (set PCB_SENTINEL_KICAD_CLI)")
+@pytest.mark.skipif(not _kicad_cli_has_native_checks(), reason="requires working sch erc and pcb drc CLI commands")
 def test_real_kicad_drc_and_erc_load_the_sample(sample_zip, tmp_path, real_tools):
     by, _ = _run_deep(sample_zip, tmp_path)
     drc, erc = by["native_drc"], by["native_erc"]
