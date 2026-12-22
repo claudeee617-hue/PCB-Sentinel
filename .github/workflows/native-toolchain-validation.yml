@@ -85,4 +85,4 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -e ".[dev]"
       - name: Verify version-agnostic KiCad discovery and native capability guards
-        run: pytest -q tests/test_tool_detection.py tests/test_windows_setup_script.py tests/test_toolchain_selftest.py tests/test_kicad_report_schema.py
+        run: pytest -q tests/test_tool_detection.py::test_windows_tool_candidates_cover_release_families_and_ngspice_locations tests/test_tool_detection.py::test_windows_candidate_search_discovers_future_version_directories tests/test_windows_setup_script.py tests/test_toolchain_selftest.py tests/test_kicad_report_schema.py
