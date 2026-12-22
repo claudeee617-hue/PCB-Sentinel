@@ -61,24 +61,30 @@ def test_self_test_runs_kicad_cli_entries_and_requires_real_ngspice_waveform(mon
     assert "do not validate an uploaded board" in result["scope_note"]
 
 
-def test_self_test_blocks_kicad_7_native_checks(monkeypatch):
+def test_self_test_probes_each_native_command_without_version_gate(monkeypatch):
     detected = _available_tools()
     detected["kicad-cli"]["version"] = "7.0.11"
     detected["ngspice"]["available"] = False
     detected["ngspice"]["state"] = "BLOCKED"
     detected["ngspice"]["note"] = "ngspice not found"
+    calls = []
     monkeypatch.setattr(tools_mod, "detect_toolchain", lambda: detected)
-    monkeypatch.setattr(
-        tools_mod, "_run_cli_smoke",
-        lambda *_args: pytest.fail("KiCad 7 must not run native ERC/DRC smoke commands"),
-        raising=False,
-    )
 
+    def smoke(_path, args):
+        calls.append(args)
+        if args[:2] == ["sch", "erc"]:
+            return {"state": "BLOCKED", "returncode": 2, "note": "unknown command"}
+        return {"state": "PASS", "returncode": 0, "note": "command accepted"}
+
+    monkeypatch.setattr(tools_mod, "_run_cli_smoke", smoke, raising=False)
     result = tools_mod.run_toolchain_self_test()
 
-    assert result["overall_state"] == "BLOCKED"
-    assert result["tools"]["kicad-cli"]["state"] == "BLOCKED"
-    assert "added in KiCad 8.0" in result["tools"]["kicad-cli"]["note"]
+    assert result["overall_state"] == "PARTIAL"
+    assert result["tools"]["kicad-cli"]["available"] is True
+    assert result["tools"]["kicad-cli"]["state"] == "PARTIAL"
+    assert result["tools"]["kicad-cli"]["checks"]["schematic_erc_cli"]["state"] == "BLOCKED"
+    assert result["tools"]["kicad-cli"]["checks"]["pcb_drc_cli"]["state"] == "PASS"
+    assert calls == [["sch", "erc", "--help"], ["pcb", "drc", "--help"]]
     assert result["tools"]["ngspice"]["state"] == "BLOCKED"
 
 
