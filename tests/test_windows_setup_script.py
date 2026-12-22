@@ -71,3 +71,18 @@ def test_windows_setup_accepts_any_reported_ngspice_version_and_keeps_verified_f
     assert r"ngspiceVersionOutput -notmatch '(?i)ngspice[- ]?\d+(?:\.\d+)*'" in script
     assert "Get-FileHash" in script
     assert "ngspice-47_64.7z/download" in script
+
+def test_windows_setup_registry_discovery_handles_missing_optional_properties():
+    script = (ROOT / "scripts" / "setup_windows_toolchain.ps1").read_text(encoding="utf-8")
+    assert "function Get-OptionalRegistryValue" in script
+    assert "$InputObject.PSObject.Properties[$Name]" in script
+    assert 'Get-OptionalRegistryValue -InputObject $_ -Name "DisplayName"' in script
+    assert 'Get-OptionalRegistryValue -InputObject $installation -Name "InstallLocation"' in script
+    assert 'Get-OptionalRegistryValue -InputObject $installation -Name "DisplayIcon"' in script
+    assert "$_.DisplayName" not in script
+    assert "$installation.DisplayName" not in script
+    assert "$installation.InstallLocation" not in script
+    assert "$installation.DisplayIcon" not in script
+    assert "$installation.DisplayVersion" not in script
+    assert "$ErrorActionPreference = \"Stop\"" in script
+    assert "Set-StrictMode -Version Latest" in script
