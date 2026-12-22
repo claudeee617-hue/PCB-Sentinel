@@ -69,6 +69,26 @@ npm run dev   # :3000, proxies /api to :8000
 
 Data directory: `./data` by default (`PCB_SENTINEL_DATA`).
 
+## Windows host toolchain (KiCad 10 + ngspice 47)
+
+PCB Sentinel can run locally on Windows through the existing Python `.venv`; Docker is not required.
+
+From a PowerShell window opened at the repository root, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\setup_windows_toolchain.ps1
+```
+
+The helper:
+- Searches standard installation directories for KiCad 10 and verifies that `kicad-cli version` really reports 10.x.
+- Does not silently download or execute KiCad's large vendor installer. If KiCad 10 is missing, it opens the official [KiCad Windows download page](https://www.kicad.org/download/windows/) for the user to install it.
+- Reuses an ngspice executable beside KiCad or in a conventional local install when possible. Otherwise it downloads the stable ngspice 47 Windows 64-bit archive from the [official ngspice download page](https://ngspice.sourceforge.io/download.html), verifies SHA-256 `59225971bd68cdd1199443649aa4615a9e6d684933f205ab49006a3942518f5a`, and extracts it under `%LOCALAPPDATA%\PCB-Sentinel\tools\ngspice-47`. The existing project `.venv` installs `py7zr` only as an archive-extraction helper.
+- Saves `PCB_SENTINEL_KICAD_CLI` and `PCB_SENTINEL_NGSPICE` for the current Windows user and runs `pcb-sentinel doctor`.
+
+After setup, stop and restart the running `pcb-sentinel serve` process so it receives the updated environment. In the dashboard, open **Toolchain** and click **Run self-test**.
+
+The KiCad self-test invokes the native schematic ERC and PCB DRC command entry points; it does **not** run them against an uploaded design. The ngspice self-test runs a generated RC transient and requires real waveform data. To test a specific ZIP, import it and run a project verification profile such as **Deep**; inspect the actual `native_erc`, `native_drc`, and `simulation` results. A toolchain smoke PASS is never a project release approval.
+
 ## Docker
 
 ```bash
