@@ -204,4 +204,36 @@ MANUFACTURER_PROFILES = {
     },
 }
 
+
+def _derive_citation_fields(profiles: dict) -> None:
+    """Expose flat citation fields (source, source_date, source_notes, field_sources).
+
+    ``limit_basis`` stays the single source of truth; these fields are derived from it so
+    the API and dashboard can show a short citation without a second copy that could drift.
+    """
+    for pid, prof in profiles.items():
+        basis = prof.get("limit_basis") or {}
+        urls = list(prof.get("source_urls") or [])
+        date = prof.get("verified_on", "")
+        prof["source"] = urls[0] if urls else f"project-baseline:{pid} (conservative default, not vendor-verified)"
+        prof["source_date"] = date
+        published = sorted(k for k, b in basis.items() if b.get("basis") == "published")
+        estimated = sorted(k for k, b in basis.items() if b.get("basis") != "published")
+        notes = []
+        if published:
+            notes.append("Published by the fabricator on " + date + ": " + ", ".join(published) + ".")
+        if estimated:
+            notes.append("Conservative project estimates (not a fab publication): " + ", ".join(estimated) + ".")
+        notes.append("Confirm with the fabricator before ordering.")
+        prof["source_notes"] = " ".join(notes)
+        fs = {}
+        for key, b in basis.items():
+            fs[key] = (f"{b.get('source')}, {date}" if b.get("basis") == "published"
+                       else f"conservative project estimate (not published), {date}")
+        fs["max_layers"] = f"{prof.get('name')}, {date}" if urls else f"project baseline (not vendor-verified), {date}"
+        prof["field_sources"] = fs
+
+
+_derive_citation_fields(MANUFACTURER_PROFILES)
+
 DEFAULT_MANUFACTURER = "generic-2layer"

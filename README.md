@@ -61,6 +61,22 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 Then open [http://127.0.0.1:8000](http://127.0.0.1:8000), import `samples/DemoBoard.zip`, pick a profile and click **Run verification**. Source: [`frontend/`](frontend/) (vanilla TypeScript + Vite), API + static serving: [`pcb_sentinel/api/main.py`](pcb_sentinel/api/main.py).
 
+## Dashboard
+
+**Dashboard link (local):** [http://127.0.0.1:8000](http://127.0.0.1:8000) after you run `pcb-sentinel serve` (step 3 below). This is a local-first app, so there is no hosted public dashboard; the page runs on your own computer. The dev server is [http://localhost:3000](http://localhost:3000).
+
+[![PCB Sentinel dashboard](screenshots/v13_results.png)](screenshots/v13_results.png)
+
+Open the dashboard in 3 steps:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+(cd frontend && npm ci && npm run build)
+.venv/bin/pcb-sentinel serve --port 8000
+```
+
+Then open [http://127.0.0.1:8000](http://127.0.0.1:8000), import `samples/DemoBoard.zip`, pick a profile and click **Run verification**. Source: [`frontend/`](frontend/) (vanilla TypeScript + Vite), API + static serving: [`pcb_sentinel/api/main.py`](pcb_sentinel/api/main.py).
+
 ## Run
 
 ```bash
@@ -100,12 +116,12 @@ docker run --rm -p 8000:8000 -v pcb_sentinel_data:/data pcb-sentinel:1.4
 
 | Job | What it does |
 | --- | --- |
-| `tests` | `pip install -e ".[dev]"`, `pytest -q` without external tools (expect 39 passed, 2 skipped) |
+| `tests` | `pip install -e ".[dev]"`, `pytest -q` without external tools (expect 143 passed, 2 skipped) |
 | `frontend` | Node 22, `npm ci`, `npm run build`; uploads `frontend/dist` |
-| `real-tools` | `sudo bash scripts/setup_sandbox_tools.sh`, `pcb-sentinel doctor`, `pytest -q` with real KiCad 9.0.3 + ngspice (expect 41 passed, 0 skipped), then `verify DemoBoard` (exit code 2 = HOLD, report + bundle exist) |
+| `real-tools` | `sudo bash scripts/setup_sandbox_tools.sh`, `pcb-sentinel doctor`, `pytest -q` with real KiCad 9.0.3 + ngspice (expect 145 passed, 0 skipped), then `verify DemoBoard` (exit code 2 = HOLD, report + bundle exist) |
 | `docker` | `docker build`, run container, check `/api/health`, `/api/toolchain` (`ngspice.available == true`) and the dashboard HTML |
 
-Local check that cannot run in this chat: there is no Docker daemon here, so the image build and the workflow itself were not executed; `pytest` (39 passed / 41 with real tools) and `npm ci && npm run build` were run directly.
+Local check that cannot run in this chat: there is no Docker daemon here, so the image build and the workflow itself were not executed; `pytest` (143 passed, 2 skipped without real tools; the 2 real-tool tests need KiCad 9 + ngspice) and `npm ci && npm run build` were run directly.
 
 ## Source layout
 
@@ -113,11 +129,12 @@ Local check that cannot run in this chat: there is no Docker daemon here, so the
 | --- | --- |
 | `pcb_sentinel/parsers/` | KiCad schematic/PCB, Gerber, Excellon, BOM, placement, 3D models, `.kicad_pro`, SPICE netlist extraction |
 | `pcb_sentinel/engine/checks/` | 31 checks: schematic, PCB (native DRC, route graph), cross-artifact, DFM (silk/mask), analysis, simulation |
-| `pcb_sentinel/engine/` | Orchestrator, profiles, repair planner/applier, reports, result bundle |
+| `pcb_sentinel/engine/` | Orchestrator, profiles, repair planner/applier, reports, result bundle, congestion, panel, eco, insights, toolkit, specialists, release |
+| `frontend/src/` | `main.ts`, `style.css`, `boardView.ts`, `charts.ts`, `p2.ts`, `heatmap.ts`, `panel.ts`, `insights.ts`, `toolkit.ts`, `specialists.ts` |
 | `pcb_sentinel/api/main.py` | FastAPI API + static dashboard, SSE live run |
 | `pcb_sentinel/cli.py`, `tools.py`, `intake.py`, `ir.py`, `models.py` | CLI, tool discovery/staging, safe ZIP intake, IR |
 | `frontend/` | Vanilla TypeScript + Vite dashboard (`src/`, `index.html`) |
-| `tests/` | pytest suite (41 tests; the 2 real-tool tests skip without kicad-cli 8+ / ngspice) |
+| `tests/` | pytest suite (145 tests; 2 real-tool tests skip without kicad-cli 8+ / ngspice) |
 | `samples/` | `DemoBoard.zip` (intentional defects) and `make_sample.py` generator |
 | `screenshots/` | Dashboard screenshots (`v13_*.png`) |
 
@@ -156,8 +173,8 @@ The **Datasheet PDF** dashboard view extracts candidate values from an uploaded 
 
 ## What is verified in this environment (v1.4)
 
-- `pytest`: **41 passed, 0 skipped** with real tools (root sandbox, `scripts/setup_sandbox_tools.sh`, `PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9`). Without `kicad-cli` 8+/ngspice the two real-tool tests in `tests/test_real_tools.py` skip (39 passed, 2 skipped). New tests in `tests/test_v13_features.py` use a strict fake `kicad-cli-9` that rejects relative paths and anything outside `/tmp`, `/home`, `/mnt` (simulating the chroot wrapper), plus synthetic boards for silk text, per-pad mask margins, via tenting, mask bridging and Tier B/C edits.
-- `frontend`: `npm run build` (tsc + vite) passes.
+- `pytest`: **143 passed, 2 skipped** without external tools. With KiCad 9 + ngspice installed (root sandbox, `bash scripts/setup_sandbox_tools.sh`, `PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9`), the two real-tool tests in `tests/test_real_tools.py` run instead of skipping (expected 145 passed, 0 skipped). The real-tool run could not be done in this non-root container (setup failed with permission errors), so the 2 tests remain skipped here. New tests in `tests/test_v13_features.py` use a strict fake `kicad-cli-9` that rejects relative paths and anything outside `/tmp`, `/home`, `/mnt` (simulating the chroot wrapper), plus synthetic boards for silk text, per-pad mask margins, via tenting, mask bridging and Tier B/C edits.
+- `frontend`: `npm run build` (tsc + vite) passes. Browser check with DemoBoard Deep job on the dev server: all views rendered without console/page errors or horizontal overflow at 390 px; checked interactions include Net explorer (GND geometry), BOM assistant metadata compare, interactive 3D viewer (canvas rendered, keyboard rotate), specialist power-on/thermal simulation charts, manufacturer profile add/delete and review notes. Accessibility audit: no unnamed visible buttons, no unlabeled inputs/selects/textareas, `aria-current` on active nav, reduced-motion turns off animations, and keyboard focus shows a 2 px outline. Screenshots: `browser-check/v3-*.png` (not committed).
 - Browser check (real app, served by FastAPI through `vite preview`): boot loader shows and fades, DemoBoard import → Deep run → results (30 checks, 13 FAIL, 15 WARNING, 3 BLOCKED, 2 INCONCLUSIVE, gate HOLD), finding detail, PCB viewer with markers, simulation waveform, repair apply (toast + transaction + undo button), no page errors. Screenshots: `screenshots/v13_*.png`.
 - CLI: `verify samples/DemoBoard.zip --profile Deep --bundle` → 30 checks, gate HOLD, exit code 2.
 - **Real tools re-run (v1.3/v1.4)**: KiCad 9.0.3 `doctor` OK; `verify DemoBoard --profile Deep` gave 61 native ERC + 24 native DRC findings, ngspice 42 simulated both DemoBoard passive circuits (RC low-pass and divider), gate HOLD. Deep runs 30 of the 31 registered checks: `highspeed` belongs to the High-Speed profile only.
@@ -204,6 +221,15 @@ The **Datasheet PDF** dashboard view extracts candidate values from an uploaded 
 | **Ask Sentinel** read-only explainer drawer. Off by default; `PCB_SENTINEL_ASSISTANT=local` (offline, no key, no network, no paid service). Paid/cloud provider mode was removed. Cannot change status, gate or repairs | Dashboard floating button, `/api/assistant/status`, `/api/jobs/{id}/assistant` |
 | CI gate: `verify --fail-on hold|review|not-approved|never`, `--baseline report.json --fail-on-regression`, `ci_summary.md`, composite GitHub Action | `docs/CI_INTEGRATION.md`, `.github/actions/pcb-sentinel` |
 | Specialist analyses registry (DC drop, impedance, SPICE ready/blocked; thermal, SI/PI/RF planned; EMC not supported) | Simulation view card, `/api/jobs/{id}/adapters` |
+| Routing congestion heatmap (F07) - read-only routed-track density grid, hotspots, assumptions | Dashboard **Congestion heatmap**, `GET /api/jobs/{id}/congestion` |
+| Panelization planner (F19) - read-only rails, spacing, fiducials, tooling holes and panel fit | Dashboard **Panelization**, `GET /api/jobs/{id}/panelization` |
+| ECO draft (F38) - read-only engineering-change list between two runs | Dashboard **Reviews & release**, `GET /api/eco?a=&b=` |
+| Insights suite (F16/F26/F27/F29/F49/F50) - manufacturer profile manager, local search, structured design review, documentation generator, transparent benchmark, digital passport | Dashboard **Insights & docs** and **Fab profiles** tab, `/api/manufacturer-profiles`, `/api/jobs/{id}/search\|review\|documentation\|benchmark\|passport` |
+| Local toolkit (F06/F09/F10/F17/F18/F20/F21/F22/F23/F30/F31/F32/F35/F36/F37/F39/F40/F41/F42/F43/F45/F46/F48) - routing/trace advisors, unrouted recovery, Gerber/drill comparison, assembly feasibility, component risk, firmware metadata/trace, layer stack, 3D/exploded data, signal preview, local reviews/assignments/audit, lifecycle notes, alternative comparison, quote prep, voice/text command, evidence/release package | Dashboard **Routing advisors**, **Fab tools**, **Stack, 3D & firmware**, **Reviews & release**, `/api/jobs/{id}/...` |
+| Simulation upgrades & P1 lab (P1.4/P1.6/P1.7) - power-on rail transient, reset RC transient, I2C rise-time simulation, thermal lumped-RC transient, differential-pair delay/skew estimate (ngspice when installed; labelled analytical fallback otherwise); net explorer; local BOM/datasheet assistant; interactive 3D board viewer; built-in manufacturer profile source/date per limit | Dashboard **Net explorer**, **BOM assistant**, **3D viewer**, **Specialist analyses** charts, `/api/jobs/{id}/net-explorer\|bom-assistant\|power-on-sequence\|protocol-audit\|boot-reset\|thermal-stress`, `/api/manufacturer-profiles` |
+| Specialist local analyses (F01-F05/F08/F11-F15/F24/F25/F28/F33/F34/F44/F47) - net classification/criticality, copper resistance, via geometry, return path, differential pairs, safe passive testbench templates, Monte Carlo, worst-case corners, power-on sequence simulation, thermal stress estimates + transient, footprint/datasheet and derating comparison, root-cause suggestions, I2C/SPI/UART and boot/reset review with simulation, power heatmap, regression verification | Dashboard **Specialist analyses**, `/api/jobs/{id}/net-classification\|net-criticality\|copper-resistance\|via-reliability\|return-path\|differential-pairs\|testbench-generator\|monte-carlo\|worst-case\|power-on-sequence\|thermal-stress\|footprint-datasheet\|derating\|root-cause\|protocol-audit\|boot-reset\|power-heatmap\|regression-verification` |
+
+All v2 local features follow the same honesty rules: missing inputs stay `BLOCKED`, `NOT_TESTED` or `LIMITED`; estimates are labelled `analytically_estimated`; they never claim physical measurement, field-solver accuracy, certification or a guaranteed working board. See [`docs/FEATURES_V2.md`](docs/FEATURES_V2.md) for the full F01-F50 capability matrix.
 
 ![Compare runs](docs/media/13-compare-runs.png)
 ![Project history](docs/media/14-project-history.png)

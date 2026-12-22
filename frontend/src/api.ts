@@ -130,6 +130,13 @@ export async function apiDelete(path: string): Promise<any> {
   return data;
 }
 
+/** GET a binary response (ZIP/report) with the same auth handling as apiGet. */
+export async function apiGetDownload(path: string, filename: string): Promise<void> {
+  const r = await authedFetch(path);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({ detail: r.statusText }))).detail || r.statusText);
+  saveBlob(await r.blob(), filename);
+}
+
 /** POST JSON and save the binary response (e.g. a ZIP) through a temporary link. */
 export async function apiPostDownload(path: string, body: any, filename: string): Promise<void> {
   const r = await authedFetch(path, { method: "POST", body: JSON.stringify(body ?? {}) }, { "Content-Type": "application/json" });

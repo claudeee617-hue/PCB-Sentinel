@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .. import __version__
+
 
 def _job(job: dict) -> dict:
     return job or {}
@@ -159,7 +161,7 @@ def generate_documentation(job: dict, project: dict | None = None) -> str:
     lines: list[str] = []
     lines.append(f"# PCB Sentinel design review - {project.get('name') or job.get('project_id', '')}")
     lines.append("")
-    lines.append("- Version: PCB Sentinel " + str(job.get("version") or "1.4.0"))
+    lines.append("- Version: PCB Sentinel " + str(job.get("version") or __version__))
     lines.append(f"- Job: {job.get('id', '')}")
     lines.append(f"- Profile: {job.get('profile', '')}")
     lines.append(f"- Manufacturer profile: {(job.get('options') or {}).get('manufacturer', '')}")
@@ -318,7 +320,7 @@ def digital_passport(job: dict, project: dict | None = None, toolchain: dict | N
     excluded = [f for f in findings if f.get("state") == "EXCLUDED"]
     return {
         "product": "PCB Sentinel",
-        "version": "1.4.0",
+        "version": __version__,
         "project": {
             "id": project.get("id", job.get("project_id", "")),
             "name": project.get("name", ""),

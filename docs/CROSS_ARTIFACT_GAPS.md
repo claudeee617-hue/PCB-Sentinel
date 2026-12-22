@@ -18,8 +18,12 @@
 - gerber_drill_alignment: drill hits vs Gerber board outline.
 
 ## Remaining gaps
-- Placement side/position vs schematic placement hints: not implementable because schematic has no placement hints.
-- Additional value/footprint comparison for PCB footprints vs BOM (partly covered by bom_vs_pcb).
+- Placement side/position vs schematic placement hints: not implementable because the schematic format has no placement hints.
+- BOM value/footprint vs PCB footprints: covered by `bom_vs_pcb` (verifies missing/extra refs, value mismatches and footprint-name mismatches). No additional gap remains for those fields.
+
+Status: the actionable cross-artifact checks requested in P1 item 3 are implemented and
+tested in `tests/test_cross_artifact_parity.py`. Only the non-implementable schematic
+placement-hint gap stays documented.
 
 ## Notes
 Each implemented check returns NOT_APPLICABLE when a required artifact is missing.

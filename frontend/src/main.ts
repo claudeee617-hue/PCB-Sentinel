@@ -21,6 +21,9 @@ initPalette(() => [
   { id: "act-import", label: "Import a new project", group: "Actions", hint: "upload a KiCad ZIP", run: () => setView("import") },
 ]);
 import { initHeatmap, heatmapView, bindHeatmap } from "./heatmap";
+import { initInsights, insightsView, bindInsights } from "./insights";
+import { initToolkit, advisorsView, fabToolsView, structureView, collabView, bindToolkit } from "./toolkit";
+import { initSpecialists, specialistsView, bindSpecialists } from "./specialists";
 
 const ICON_PATHS: Record<string, string> = {
   import: '<path d="M12 16V5"/><path d="m7 10 5-5 5 5"/><path d="M4 19h16"/>',
@@ -39,6 +42,12 @@ const ICON_PATHS: Record<string, string> = {
   viewer3d: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/><path d="M12 13v10"/>',
   bomassist: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5M8 11h6M11 8v6"/>',
   testbench: '<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5M8 17h8"/>',
+  advisors: '<path d="M4 19 20 5"/><path d="M20 5v6M20 5h-6"/><circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/>',
+  fabtools: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><circle cx="12" cy="14" r="3"/><path d="M12 11v1M12 16v1M9 14h1M14 14h1"/>',
+  specialists: '<path d="M12 3 4 7v6c0 4 3.5 7.5 8 8 4.5-.5 8-4 8-8V7z"/><path d="M9 12h6M12 9v6"/>',
+  insights: '<path d="M4 19V5"/><path d="M4 19h16"/><path d="m7 15 3-4 3 3 4-6"/>',
+  structure: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/><path d="M12 13v10"/>',
+  collab: '<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 5 5"/>',
 };
 const LOGO = `<svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#818cf8"/></linearGradient></defs><path d="M13 6v-3M20 6v-3M27 6v-3M13 37v-3M20 37v-3M27 37v-3M6 13h-3M6 20h-3M6 27h-3M37 13h-3M37 20h-3M37 27h-3" stroke="url(#lg)" stroke-width="1.8" stroke-linecap="round"/><rect x="6.5" y="6.5" width="27" height="27" rx="8" stroke="url(#lg)" stroke-width="2" fill="rgba(34,211,238,.08)"/><rect class="m-chip" x="13" y="13" width="14" height="14" rx="3.5" fill="url(#lg)"/><circle cx="20" cy="20" r="2.4" fill="#06121e"/></svg>`;
 Object.assign(ICON_PATHS, P2_NAV_ICONS);
@@ -125,13 +134,19 @@ const VIEWS = [
   ["datasheets", "Datasheet PDF"],
   ["simulation", "Simulation"],
   ["testbench", "SPICE testbench"],
+  ["advisors", "Routing advisors"],
+  ["fabtools", "Fab tools"],
+  ["specialists", "Specialist analyses"],
+  ["insights", "Insights & docs"],
+  ["structure", "Stack, 3D & firmware"],
+  ["collab", "Reviews & release"],
   ["compare", "Compare runs"],
   ["history", "Project history"],
   ["reports", "Reports"],
 ];
 
 function needsJob(v: string) {
-  return ["live", "results", "board", "nets", "viewer3d", "manufacturing", "assembly", "simulation", "reports", "compare", "bomassist", "testbench", "datasheets", "panel", "heatmap"].includes(v) || (v === "history" && !S.project);
+  return ["live", "results", "board", "nets", "viewer3d", "manufacturing", "assembly", "simulation", "reports", "compare", "bomassist", "testbench", "datasheets", "panel", "heatmap", "advisors", "fabtools", "specialists", "insights", "structure", "collab"].includes(v) || (v === "history" && !S.project);
 }
 
 function badge(state: string) {
@@ -155,6 +170,10 @@ async function refreshMeta() {
   try {
     S.profiles = await apiGet("/api/profiles");
     S.toolchain = await apiGet("/api/toolchain");
+    const profs = Object.keys(S.profiles?.profiles || {});
+    if (!S.run.profile || !profs.includes(S.run.profile)) S.run.profile = S.profiles?.default_profile || profs[0] || "";
+    const mfrs = Object.keys(S.profiles?.manufacturers || {});
+    if (!S.run.manufacturer || !mfrs.includes(S.run.manufacturer)) S.run.manufacturer = S.profiles?.default_manufacturer || mfrs[0] || "";
   } catch (e: any) { toast(e.message, true); }
 }
 
@@ -413,7 +432,7 @@ function liveView() {
       ${stages.map((st: any) => `<div class="stage ${esc(st.state)}"><span>${esc(st.name)}</span><span class="muted">${esc(st.state)}${st.message ? " - " + esc(st.message) : ""}</span></div>`).join("")}
     </div>
     <div class="card"><h2>Checks completed</h2>
-      ${checks.length ? checks.map((c: any) => `<div class="checkline">${badge(c.state)}<span class="name">${esc(c.name || c.check_id)}</span><span class="muted">${c.findings ?? ""}</span></div>`).join("") : `<p class="muted small">Waiting for the first check...</p>`}
+      ${checks.length ? checks.map((c: any) => `<div class="checkline">${badge(c.state)}<span class="name">${esc(c.name || c.check_id)}</span><span class="muted">${Array.isArray(c.findings) ? c.findings.length + " finding" + (c.findings.length === 1 ? "" : "s") : (c.findings ?? "")}</span></div>`).join("") : `<p class="muted small">Waiting for the first check...</p>`}
     </div>
   </div>`;
 }
@@ -541,9 +560,9 @@ function resultsView() {
     <div class="card col" id="findings-card">
       <h2>Findings</h2>
       <div class="toolbar">
-        <select id="fstate"><option value="">All states</option>${["FAIL", "WARNING", "BLOCKED", "INCONCLUSIVE", "PASS", "NOT_APPLICABLE", "UNSUPPORTED", "NOT_RUN"].map((s) => `<option ${S.filter.state === s ? "selected" : ""}>${s}</option>`).join("")}</select>
-        <select id="fsev"><option value="">All severities</option>${["CRITICAL", "ERROR", "WARNING", "INFO"].map((s) => `<option ${S.filter.severity === s ? "selected" : ""}>${s}</option>`).join("")}</select>
-        <input type="text" id="ftext" placeholder="Search findings" value="${esc(S.filter.text)}" />
+        <select id="fstate" aria-label="Filter findings by state"><option value="">All states</option>${["FAIL", "WARNING", "BLOCKED", "INCONCLUSIVE", "PASS", "NOT_APPLICABLE", "UNSUPPORTED", "NOT_RUN"].map((s) => `<option ${S.filter.state === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+        <select id="fsev" aria-label="Filter findings by severity"><option value="">All severities</option>${["CRITICAL", "ERROR", "WARNING", "INFO"].map((s) => `<option ${S.filter.severity === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+        <input type="text" id="ftext" aria-label="Search findings" placeholder="Search findings" value="${esc(S.filter.text)}" />
         <span class="muted small">${list.length} of ${S.findings.length}</span>
       </div>
       <div style="max-height:520px;overflow-y:auto" id="findinglist">
@@ -565,7 +584,7 @@ function resultsView() {
         <button class="ghost small" id="selectallrepairs">Select all proposed</button>
       </div>
       <table><tr><th></th><th>Action</th><th>File</th><th>Risk</th><th></th></tr>
-      ${auto.map((a: any) => `<tr><td><input type="checkbox" class="repair-cb" value="${esc(a.id)}" ${a.status === "applied" ? "disabled" : ""} /></td>
+      ${auto.map((a: any) => `<tr><td><input type="checkbox" class="repair-cb" value="${esc(a.id)}" aria-label="Select repair: ${esc(a.title)}" ${a.status === "applied" ? "disabled" : ""} /></td>
       <td><b>${esc(a.title)}</b><div class="muted small">${esc(a.description)}</div>${a.status !== "proposed" ? `<span class="badge b-${a.status === "applied" ? "PASS" : "WARNING"}">${esc(a.status)}</span>` : ""}</td>
       <td class="mono small">${esc(a.file)}</td><td>${esc(a.risk)}</td>
       <td><button class="ghost small" data-preview-repair="${esc(a.id)}">Preview</button></td></tr>`).join("")}</table>
@@ -613,7 +632,7 @@ function boardView() {
     <span class="muted small">${b.footprints.length} footprints &middot; ${b.tracks.length} tracks &middot; ${b.vias.length} vias &middot; ${b.pads.length} pads &middot; outline ${b.outline_bbox ? b.outline_bbox.map((v: number) => num(v, 1)).join(" x ") + " mm" : "missing"}</span>
   </div>
   <div class="split">
-    <div><canvas id="boardcanvas"></canvas></div>
+    <div><canvas id="boardcanvas" role="img" aria-label="PCB board view with ${b.footprints.length} footprints, ${b.tracks.length} tracks and ${b.vias.length} vias"></canvas></div>
     <div>
       <div class="card"><h2>Issues on board (${boardFindings.length})</h2>
         <div style="max-height:300px;overflow-y:auto">
@@ -719,7 +738,7 @@ function manufacturingView() {
     ${drills.map((d: any) => `<tr><td class="mono">${esc(d.file)}</td><td>${d.plating === "ambiguous" ? `<span class="badge b-INCONCLUSIVE">ambiguous</span>` : `<span class="badge b-${d.plating === "PTH" ? "PASS" : "WARNING"}">${esc(d.plating)}</span>`}</td><td>${esc(d.plating_source)}</td><td>${esc(d.units)} ${esc(d.format)}</td>
     <td class="small">${Object.entries(d.tools || {}).map(([k, v]: any) => `${esc(k)}=${num(v, 2)}mm`).join(", ")}</td><td>${(d.hits || []).length}</td><td>${(d.slots || []).length}</td><td class="mono small">${d.extents ? d.extents.map((v: number) => num(v, 2)).join(", ") : "-"}</td></tr>`).join("")}
     </table></div>
-  <div class="card"><h2>Drill map</h2><canvas id="drillcanvas"></canvas></div>`;
+  <div class="card"><h2>Drill map</h2><canvas id="drillcanvas" role="img" aria-label="Drill map of parsed Excellon hits"></canvas></div>`;
 }
 
 function assemblyView() {
@@ -795,7 +814,7 @@ function simulationView() {
   const keys = Object.keys(wfs);
   if (!keys.length) {
     return `<h1>Simulation viewer</h1><p class="sub">No simulated or analytically estimated circuits in this run.</p>
-    <div class="card"><p class="muted">Run the <b>Deep</b> or <b>High-Speed</b> profile to enable passive circuit extraction. If ngspice is not installed, circuits are computed with analytical estimates and clearly labeled as estimates.</p></div><div id="adapters-slot"></div>`;
+    <div class="card"><p class="muted">Run a profile that includes the simulation check (${(() => { const ps = Object.entries(S.profiles?.profiles || {}).filter(([, p]: any) => (p.checks || []).includes("simulation")).map(([k]) => k); return ps.length ? ps.map((p) => `<b>${esc(p)}</b>`).join(", ") : "see Fabrication profiles"})}) to enable passive circuit extraction. If ngspice is not installed, circuits are computed with analytical estimates and clearly labeled as estimates.</p></div><div id="adapters-slot"></div>`;
   }
   if (!S.simCircuit || !wfs[S.simCircuit]) S.simCircuit = keys[0];
   const wf = wfs[S.simCircuit];
@@ -808,7 +827,7 @@ function simulationView() {
       <span class="badge b-${wf.source === "simulated" ? "PASS" : "WARNING"}">${esc(wf.source)}</span>
     </div>
     ${wf.simulation_error ? `<div class="card" style="border-color:#d29922;margin-top:10px"><b>ngspice ${esc(wf.simulation_error.kind || "failure")}</b><pre class="small" style="white-space:pre-wrap">${esc(wf.simulation_error.message || "")}</pre><p class="small muted">Analytical estimate shown instead; this is not a SPICE result.</p></div>` : ""}
-    <canvas id="wavecanvas"></canvas>
+    <canvas id="wavecanvas" role="img" aria-label="Simulation waveform for ${esc(wf.title || S.simCircuit)}"></canvas>
     <div class="row" style="margin-top:12px">
       <div class="col"><h3>Metrics</h3><div class="kv">${Object.entries(wf.metrics || {}).map(([k, v]: any) => `<div class="k">${esc(k)}</div><div class="mono">${esc(typeof v === "number" ? v.toPrecision(6) : String(v))}</div>`).join("")}</div></div>
       <div class="col"><h3>Assumptions and limits</h3><ul class="small muted">${(wf.assumptions || []).map((a: string) => `<li>${esc(a)}</li>`).join("")}<li>Evidence type: ${esc(wf.evidence_type || wf.source)}</li></ul></div>
@@ -929,12 +948,18 @@ function render() {
     case "datasheets": mainHtml = datasheetsView(); break;
     case "simulation": mainHtml = simulationView(); break;
     case "testbench": mainHtml = testbenchView(); break;
+    case "advisors": mainHtml = advisorsView(); break;
+    case "fabtools": mainHtml = fabToolsView(); break;
+    case "specialists": mainHtml = specialistsView(); break;
+    case "insights": mainHtml = insightsView(); break;
+    case "structure": mainHtml = structureView(); break;
+    case "collab": mainHtml = collabView(); break;
     case "reports": mainHtml = reportsView(); break;
     case "compare": mainHtml = compareView(); break;
     case "history": mainHtml = historyView(); break;
     default: mainHtml = importView();
   }
-  const navBtn = ([id, label]: string[]) => `<button class="navbtn ${S.view === id ? "active" : ""}" data-nav="${id}" ${needsJob(id) && !S.jobId ? "disabled" : ""}>${icon(id)}<span class="lbl">${label}</span>${id === "results" && S.findings.length ? `<span class="navpill">${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length}</span>` : ""}</button>`;
+  const navBtn = ([id, label]: string[]) => `<button class="navbtn ${S.view === id ? "active" : ""}" data-nav="${id}" aria-label="${esc(label)}" ${S.view === id ? 'aria-current="page"' : ""} ${needsJob(id) && !S.jobId ? "disabled" : ""}>${icon(id)}<span class="lbl">${label}</span>${id === "results" && S.findings.length ? `<span class="navpill" aria-label="${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length} open findings">${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length}</span>` : ""}</button>`;
   const nav = `<div class="nav-group">Workspace</div>${VIEWS.slice(0, 3).map(navBtn).join("")}<div class="nav-group">Analysis</div>${VIEWS.slice(3).map(navBtn).join("")}`;
   const tc = S.toolchain || {};
   const toolChips = ["kicad-cli", "ngspice"].map((k) => {
@@ -947,7 +972,7 @@ function render() {
   const topbar = `<div class="topbar"><div class="crumb"><span class="slash">/</span><b>${esc(S.project?.name || "No project")}</b><span class="slash">/</span><span>${esc(currentLabel)}</span></div><button class="palette-trigger" data-open-palette aria-label="Open command palette (Control K)"><span>Jump to&hellip;</span><kbd>Ctrl K</kbd></button>${toolChips}${S.jobId ? `<span class="toolchip on"><i></i>job ${esc(S.jobId)}</span>` : ""}</div>`;
   const app = $("#app")!;
   app.innerHTML = `<div class="sidebar">\n      <div class="brand">${LOGO}
-      <div class="logo">PCB <span>Sentinel</span><small>verification cockpit &middot; v1.4.0</small></div></div>
+      <div class="logo">PCB <span>Sentinel</span><small>verification cockpit &middot; v${esc(S.toolchain?.version || "1.4.0")}</small></div></div>
       <div class="tagline">Verify what can be verified in software. Never hide an untested condition.</div>
       ${nav}
       <div class="side-foot"><span class="dot"></span>Local-first &middot; files stay here<br>No fake PASS. No 100% guarantee.</div>
@@ -962,6 +987,9 @@ function render() {
   if (S.view === "board") mountBoardActive();
   if (S.view === "viewer3d") mount3DActive();
   if (S.view === "heatmap") bindHeatmap();
+  if (S.view === "advisors" || S.view === "fabtools" || S.view === "structure" || S.view === "collab") bindToolkit();
+  if (S.view === "insights") bindInsights();
+  if (S.view === "specialists") bindSpecialists();
   if (S.view === "manufacturing") drawDrills();
   if (S.view === "simulation") mountAdapters();
   if (S.view === "testbench") mountTestbench();
@@ -1342,6 +1370,9 @@ window.addEventListener("resize", () => {
 });
 
 initHeatmap({ S, render });
+initInsights({ S, render });
+initToolkit({ S, render });
+initSpecialists({ S, render });
 initP2({
   S, render, gateBadge, badge,
   openJob: (jid: string) => loadJob(jid, true),
