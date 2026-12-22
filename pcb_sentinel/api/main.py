@@ -20,14 +20,22 @@ from ..engine import adapters as adapters_mod
 from ..engine import assistant as assistant_mod
 from ..engine import bundle as bundle_mod
 from ..engine import compare as compare_mod
+from ..engine import congestion as congestion_mod
+from ..engine import eco as eco_mod
+from ..engine import panel as panel_mod
 from ..engine import projects_admin as admin_mod
+from ..engine import release as release_mod
 from ..engine import repair as repair_mod
+from ..engine import specialists as specialists_mod
+from ..engine import toolkit as toolkit_mod
 from ..engine import reports as reports_mod
 from ..engine.checks import REGISTRY
 from ..engine.orchestrator import (
     STAGES, build_ir_summary, run_job,
 )
 from ..engine.profiles import MANUFACTURER_PROFILES, PROFILES, DEFAULT_MANUFACTURER
+from ..engine import insights as insights_mod
+from .. import profiles_store
 from ..intake import (
     ArchiveRejected, build_manifest, discover_candidates, extract_zip_safe, inspect_zip, sha256_file,
 )
@@ -149,8 +157,9 @@ def queue_status():
 def profiles():
     return {
         "profiles": {k: {"description": v["description"], "checks": v["checks"]} for k, v in PROFILES.items()},
-        "manufacturers": MANUFACTURER_PROFILES,
+        "manufacturers": profiles_store.all_profiles(DATA_DIR),
         "default_manufacturer": DEFAULT_MANUFACTURER,
+        "default_profile": "Deep" if "Deep" in PROFILES else next(iter(PROFILES)),
         "checks": [{"id": c.id, "name": c.name, "category": c.category, "description": c.description,
                     "critical": c.critical, "profiles": list(c.profiles)} for c in REGISTRY.values()],
         "stages": [{"id": s[0], "name": s[1]} for s in STAGES],
@@ -574,6 +583,21 @@ def compare_runs(a: str, b: str):
     return compare_mod.compare_runs(_need_job(a), _need_job(b))
 
 
+@app.get("/api/jobs/{jid}/congestion")
+def job_congestion(jid: str, cell_mm: float = Query(congestion_mod.DEFAULT_CELL_MM)):
+    """Read-only routing congestion grid from the parsed board IR."""
+    job = _need_job(jid)
+    board = (job.get("ir_summary") or {}).get("board")
+    try:
+        return {"congestion": congestion_mod.compute_heatmap(board, {"cell_mm": cell_mm})}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+@app.get("/api/eco")
+def get_eco(a: str, b: str):
+    """Draft engineering-change list between baseline run A and candidate run B. Read-only."""
+    return eco_mod.build_eco(_need_job(a), _need_job(b))
+
+
 @app.get("/api/assistant/status")
 def assistant_status():
     return assistant_mod.status()
@@ -581,26 +605,47 @@ def assistant_status():
 
 class AskBody(BaseModel):
     question: str
-    consent_cloud: bool = False
 
 
 @app.post("/api/jobs/{jid}/assistant")
 def ask_sentinel(jid: str, body: AskBody):
     job = _need_job(jid)
     try:
-        return assistant_mod.ask(job, body.question, consent_cloud=body.consent_cloud)
+        return assistant_mod.ask(job, body.question)
     except PermissionError as e:
         raise HTTPException(403, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
-    except OSError as e:  # provider/network failure: report honestly, never fall back silently
-        raise HTTPException(502, f"assistant provider error: {e}")
 
 
 @app.get("/api/jobs/{jid}/adapters")
 def job_adapters(jid: str):
     job = _need_job(jid)
     return {"adapters": adapters_mod.adapter_registry(job.get("options", {}), job.get("toolchain", {}))}
+
+
+@app.get("/api/jobs/{jid}/panelization")
+def job_panelization(
+    jid: str,
+    count_x: int = Query(1),
+    count_y: int = Query(1),
+    rail_mm: float = Query(panel_mod.DEFAULT_RAIL_MM),
+    gap_mm: float = Query(panel_mod.DEFAULT_GAP_MM),
+    max_panel_mm: float | None = Query(None),
+    fiducials: bool = Query(True),
+    tooling_holes: bool = Query(True),
+):
+    """Read-only panel preview from the parsed board outline. Never changes board files."""
+    job = _need_job(jid)
+    board = (job.get("ir_summary") or {}).get("board")
+    try:
+        plan = panel_mod.plan_panel(board, {
+            "count_x": count_x, "count_y": count_y, "rail_mm": rail_mm, "gap_mm": gap_mm,
+            "max_panel_mm": max_panel_mm, "fiducials": fiducials, "tooling_holes": tooling_holes,
+        })
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"panelization": plan}
 
 
 class RenameBody(BaseModel):
@@ -688,6 +733,374 @@ def support_bundle(pid: str, body: SupportBody):
         raise HTTPException(400, str(e))
     return FileResponse(out, media_type="application/zip", filename=f"pcb-sentinel-{pid}-support.zip")
 
+
+
+
+# ---------------------------------------------------------------- design advisors, reviews, local stores, release prep
+def _tool_job(jid: str) -> dict:
+    return _need_job(jid)
+
+
+@app.get("/api/jobs/{jid}/routing-advisor")
+def routing_advisor(jid: str, trace_width_mm: float = Query(0.25)):
+    return {"routing_advisor": toolkit_mod.routing_advisor(_tool_job(jid), {"trace_width_mm": trace_width_mm})}
+
+
+@app.get("/api/jobs/{jid}/trace-optimizer")
+def trace_optimizer(jid: str):
+    return {"trace_optimizer": toolkit_mod.trace_optimizer(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/unrouted-recovery")
+def unrouted_recovery(jid: str):
+    return {"unrouted_recovery": toolkit_mod.unrouted_recovery(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/gerber-compare")
+def gerber_compare(jid: str):
+    return {"gerber_compare": toolkit_mod.gerber_compare(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/drill-intelligence")
+def drill_intelligence(jid: str, via_max_diameter_mm: float | None = Query(None)):
+    return {"drill_intelligence": toolkit_mod.drill_intelligence(_tool_job(jid), via_max_diameter_mm)}
+
+
+@app.get("/api/jobs/{jid}/assembly-feasibility")
+def assembly_feasibility(jid: str):
+    return {"assembly_feasibility": toolkit_mod.assembly_feasibility(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/component-risk")
+def component_risk(jid: str):
+    return {"component_risk": toolkit_mod.component_risk(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/mcu-pin-conflicts")
+def mcu_pin_conflicts(jid: str):
+    return {"mcu_pin_conflicts": toolkit_mod.mcu_pin_conflicts(_tool_job(jid))}
+
+
+class FirmwareBody(BaseModel):
+    firmware: dict | None = None
+
+
+@app.post("/api/jobs/{jid}/firmware")
+def firmware_integration(jid: str, body: FirmwareBody):
+    return {"firmware": toolkit_mod.firmware_integration(_tool_job(jid), body.firmware)}
+
+
+class FirmwareTraceBody(BaseModel):
+    pinmap: dict | None = None
+
+
+@app.post("/api/jobs/{jid}/firmware-trace")
+def firmware_trace(jid: str, body: FirmwareTraceBody):
+    return {"firmware_trace": toolkit_mod.hardware_firmware_trace(_tool_job(jid), body.pinmap)}
+
+
+@app.get("/api/jobs/{jid}/stack")
+def layer_stack(jid: str):
+    return {"stack": toolkit_mod.layer_stack(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/models3d")
+def component_3d(jid: str):
+    return {"models3d": toolkit_mod.component_3d(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/exploded")
+def exploded_assembly(jid: str):
+    return {"exploded": toolkit_mod.exploded_assembly(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/signal-animation")
+def signal_animation(jid: str, net: str = Query("")):
+    return {"signal_animation": toolkit_mod.signal_animation(_tool_job(jid), net)}
+
+
+@app.get("/api/projects/{pid}/timeline")
+def project_timeline(pid: str):
+    try:
+        admin_mod.safe_id(pid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not STORE.get_project(pid):
+        raise HTTPException(404, "Project not found")
+    return {"timeline": toolkit_mod.revision_timeline(STORE.list_jobs(pid))}
+
+
+class ReviewBody(BaseModel):
+    author: str
+    verdict: str
+    comment: str = ""
+
+
+@app.get("/api/jobs/{jid}/reviews")
+def list_reviews(jid: str):
+    _need_job(jid)
+    return {"reviews": toolkit_mod.reviews_list(DATA_DIR, jid)}
+
+
+@app.post("/api/jobs/{jid}/reviews")
+def add_review(jid: str, body: ReviewBody):
+    _need_job(jid)
+    try:
+        return {"reviews": toolkit_mod.review_add(DATA_DIR, jid, body.author, body.verdict, body.comment)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class AssignmentBody(BaseModel):
+    finding_id: str
+    assignee: str
+    status: str = "open"
+    note: str = ""
+
+
+@app.get("/api/jobs/{jid}/assignments")
+def list_assignments(jid: str):
+    _need_job(jid)
+    return {"assignments": toolkit_mod.assignments_list(DATA_DIR, jid)}
+
+
+@app.post("/api/jobs/{jid}/assignments")
+def set_assignment(jid: str, body: AssignmentBody):
+    _need_job(jid)
+    try:
+        return {"assignments": toolkit_mod.assignment_set(DATA_DIR, jid, body.finding_id, body.assignee, body.status, body.note)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/jobs/{jid}/audit")
+def job_audit(jid: str):
+    _need_job(jid)
+    return {"audit": toolkit_mod.audit_list(DATA_DIR, jid)}
+
+
+class LifecycleBody(BaseModel):
+    mpn: str
+    status: str
+    source: str
+    revision: str = ""
+    note: str = ""
+
+
+@app.get("/api/lifecycle")
+def lifecycle_list():
+    return toolkit_mod.lifecycle_list(DATA_DIR)
+
+
+@app.post("/api/lifecycle")
+def lifecycle_set(body: LifecycleBody):
+    try:
+        return toolkit_mod.lifecycle_set(DATA_DIR, body.mpn, body.status, body.source, body.revision, body.note)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class AlternativesBody(BaseModel):
+    target: dict | None = None
+    candidates: list[dict] | None = None
+
+
+@app.post("/api/alternatives")
+def alternatives_compare(body: AlternativesBody):
+    return {"alternatives": toolkit_mod.alternatives(body.target, body.candidates)}
+
+
+@app.get("/api/jobs/{jid}/quote-prep")
+def quote_prep(jid: str):
+    return {"quote_prep": toolkit_mod.quote_prep(_tool_job(jid))}
+
+
+class VoiceBody(BaseModel):
+    text: str
+
+
+@app.post("/api/jobs/{jid}/voice")
+def voice_command(jid: str, body: VoiceBody):
+    try:
+        return {"voice": toolkit_mod.voice_command(_tool_job(jid), body.text)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/jobs/{jid}/release-package")
+def release_package(jid: str):
+    """F46: one-click evidence/release package built from shared insight helpers."""
+    job = _tool_job(jid)
+    project = STORE.get_project(job.get("project_id", "")) or {}
+    out = release_mod.build_release_package(job, project, DATA_DIR, DATA_DIR / "jobs" / jid / "report",
+                                           DATA_DIR / "releases" / f"{jid}-release.zip", job.get("toolchain") or detect_toolchain())
+    return FileResponse(out, media_type="application/zip", filename=f"pcb-sentinel-{jid}-release.zip")
+
+
+# ---------------------------------------------------------------- specialists (F01-F05/F08/F11-F15/F24/F25/F28/F33/F34/F44/F47)
+@app.get("/api/jobs/{jid}/net-classification")
+def net_classification(jid: str):
+    return {"net_classification": specialists_mod.net_classification(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/net-criticality")
+def net_criticality(jid: str, body: dict | None = None):
+    job = _tool_job(jid)
+    return {"net_criticality": specialists_mod.net_criticality(job, body or None)}
+
+
+@app.post("/api/jobs/{jid}/copper-resistance")
+def copper_resistance(jid: str, body: dict | None = None):
+    return {"copper_resistance": specialists_mod.copper_resistance(_tool_job(jid), body or {})}
+
+
+@app.get("/api/jobs/{jid}/via-reliability")
+def via_reliability(jid: str):
+    return {"via_reliability": specialists_mod.via_reliability(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/return-path")
+def return_path(jid: str):
+    return {"return_path": specialists_mod.return_path_analyzer(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/differential-pairs")
+def differential_pairs(jid: str):
+    return {"differential_pairs": specialists_mod.differential_pair_auditor(_tool_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/testbench-generator")
+def testbench_generator(jid: str):
+    return {"testbench_generator": specialists_mod.testbench_generator(_tool_job(jid))}
+
+
+@app.post("/api/jobs/{jid}/monte-carlo")
+def monte_carlo(jid: str, body: dict | None = None):
+    return {"monte_carlo": specialists_mod.monte_carlo(_tool_job(jid), body or {})}
+
+
+@app.post("/api/jobs/{jid}/worst-case")
+def worst_case(jid: str, body: dict | None = None):
+    return {"worst_case": specialists_mod.worst_case_analysis(_tool_job(jid), body or {})}
+
+
+@app.post("/api/jobs/{jid}/power-on-sequence")
+def power_on_sequence(jid: str, body: dict | None = None):
+    seq = (body or {}).get("sequence") if isinstance(body, dict) else body
+    return {"power_on_sequence": specialists_mod.power_on_sequence(_tool_job(jid), seq)}
+
+
+@app.post("/api/jobs/{jid}/thermal-stress")
+def thermal_stress(jid: str, body: dict | None = None):
+    return {"thermal_stress": specialists_mod.thermal_stress(_tool_job(jid), body or {})}
+
+
+@app.post("/api/jobs/{jid}/footprint-datasheet")
+def footprint_datasheet(jid: str, body: dict | None = None):
+    return {"footprint_datasheet": specialists_mod.footprint_datasheet_compare(_tool_job(jid), body or None)}
+
+
+@app.post("/api/jobs/{jid}/derating")
+def derating(jid: str, body: dict | None = None):
+    return {"derating": specialists_mod.derating_dashboard(_tool_job(jid), body or None)}
+
+
+@app.get("/api/jobs/{jid}/root-cause")
+def root_cause(jid: str):
+    return {"root_cause": specialists_mod.root_cause_analysis(_tool_job(jid))}
+
+
+@app.post("/api/jobs/{jid}/protocol-audit")
+def protocol_audit(jid: str, body: dict | None = None):
+    return {"protocol_audit": specialists_mod.protocol_audit(_tool_job(jid), body or {})}
+
+
+@app.post("/api/jobs/{jid}/boot-reset")
+def boot_reset(jid: str, body: dict | None = None):
+    return {"boot_reset": specialists_mod.boot_reset_analysis(_tool_job(jid), body or None)}
+
+
+@app.get("/api/jobs/{jid}/power-heatmap")
+def power_heatmap(jid: str, cell_mm: float = Query(2.0)):
+    return {"power_heatmap": specialists_mod.power_heatmap(_tool_job(jid), cell_mm)}
+
+
+@app.post("/api/jobs/{jid}/regression-verification")
+def regression_verification(jid: str, body: dict | None = None):
+    job = _tool_job(jid)
+    body = body or {}
+    bid = str(body.get("baseline_job_id") or "")
+    baseline = _need_job(bid) if bid else None
+    return {"regression_verification": specialists_mod.regression_verification(job, baseline, body.get("fixtures"))}
+
+
+# ---------------------------------------------------------------- F16/F26/F27/F29/F49/F50: local insights
+@app.get("/api/manufacturer-profiles")
+def list_manufacturer_profiles():
+    return {"manufacturers": profiles_store.all_profiles(DATA_DIR), "built_in": sorted(MANUFACTURER_PROFILES)}
+
+
+class ManufacturerProfileBody(BaseModel):
+    name: str
+    profile: dict = {}
+
+
+@app.post("/api/manufacturer-profiles")
+def save_manufacturer_profile(body: ManufacturerProfileBody):
+    try:
+        if body.name in MANUFACTURER_PROFILES:
+            raise ValueError("built-in profiles cannot be overwritten")
+        manufacturers = profiles_store.upsert(DATA_DIR, body.name, body.profile)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"manufacturers": manufacturers, "built_in": sorted(MANUFACTURER_PROFILES)}
+
+
+@app.delete("/api/manufacturer-profiles/{name}")
+def delete_manufacturer_profile(name: str):
+    try:
+        manufacturers = profiles_store.delete(DATA_DIR, name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"manufacturers": manufacturers, "built_in": sorted(MANUFACTURER_PROFILES)}
+
+
+@app.get("/api/jobs/{jid}/search")
+def job_search(jid: str, q: str = ""):
+    """F26: deterministic local search over findings and IR objects."""
+    job = _need_job(jid)
+    return {"query": q, "results": insights_mod.search_project(job, q)}
+
+
+@app.get("/api/jobs/{jid}/review")
+def job_review(jid: str):
+    """F27: structured evidence-grounded design review (facts, inferences, suggestions)."""
+    return {"review": insights_mod.design_review(_need_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/documentation")
+def job_documentation(jid: str, format: str = Query("md")):
+    """F29: generated Markdown/JSON design + verification document."""
+    job = _need_job(jid)
+    project = STORE.get_project(job.get("project_id", "")) or {}
+    md = insights_mod.generate_documentation(job, project)
+    if format == "json":
+        return JSONResponse({"format": "markdown", "markdown": md})
+    return PlainTextResponse(md, media_type="text/markdown; charset=utf-8")
+
+
+@app.get("/api/jobs/{jid}/benchmark")
+def job_benchmark(jid: str):
+    """F49: transparent coverage/quality metrics with formulas."""
+    return {"benchmark": insights_mod.benchmark(_need_job(jid))}
+
+
+@app.get("/api/jobs/{jid}/passport")
+def job_passport(jid: str):
+    """F50: revision-oriented digital engineering passport."""
+    job = _need_job(jid)
+    project = STORE.get_project(job.get("project_id", "")) or {}
+    return {"passport": insights_mod.digital_passport(job, project, job.get("toolchain") or detect_toolchain())}
 
 # Serve the built dashboard if present
 _DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"

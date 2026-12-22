@@ -38,6 +38,22 @@ export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native E
 - Ubuntu 24.04 ships KiCad 7.0.11, which has **no** `pcb drc` / `sch erc` (added in KiCad 8). The adapter checks the version and reports KiCad 7 as `BLOCKED` with that reason.
 - ngspice simulates extracted RC/RL/LC circuits; divider circuits stay analytical estimates.
 
+## Dashboard
+
+**Dashboard link (local):** [http://127.0.0.1:8000](http://127.0.0.1:8000) after you run `pcb-sentinel serve` (step 3 below). This is a local-first app, so there is no hosted public dashboard; the page runs on your own computer. The dev server is [http://localhost:3000](http://localhost:3000).
+
+[![PCB Sentinel dashboard](screenshots/v13_results.png)](screenshots/v13_results.png)
+
+Open the dashboard in 3 steps:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+(cd frontend && npm ci && npm run build)
+.venv/bin/pcb-sentinel serve --port 8000
+```
+
+Then open [http://127.0.0.1:8000](http://127.0.0.1:8000), import `samples/DemoBoard.zip`, pick a profile and click **Run verification**. Source: [`frontend/`](frontend/) (vanilla TypeScript + Vite), API + static serving: [`pcb_sentinel/api/main.py`](pcb_sentinel/api/main.py).
+
 ## Run
 
 ```bash
@@ -49,7 +65,7 @@ cd frontend && npm run dev                                  # dev server on :300
 
 CLI exit codes: `0` completed, `2` gate HOLD, `3` error/rejected archive. Data dir defaults to `./data` (`PCB_SENTINEL_DATA`).
 
-Profiles: Quick, Standard, Deep, High-Speed, Manufacturing, Custom. Manufacturer profiles: `generic-2layer`, `generic-4layer`, `jlcpcb-2layer`.
+Profiles: Quick, Standard, Deep, High-Speed, Manufacturing, Custom. Manufacturer profiles: `generic-2layer`, `generic-4layer`, `jlcpcb-2layer`, `jlcpcb-4layer`, `pcbway-2layer`, `pcbway-4layer`, plus user-defined local profiles.
 Run options: `net_currents`, `copper_thickness_mm`, `stackup`, `target_impedance_ohm`, `high_speed_nets`, `diff_pairs`, `diff_pair_skew_tolerance_mm`, `supply_voltage_v`, `step_voltage_v`, `decoupling_radius_mm`, `mask_margin_mm`, `silk_pad_margin_mm`, `checks`.
 
 ## Docker
@@ -77,12 +93,12 @@ docker run --rm -p 8000:8000 -v pcb_sentinel_data:/data pcb-sentinel:1.4
 
 | Job | What it does |
 | --- | --- |
-| `tests` | `pip install -e ".[dev]"`, `pytest -q` without external tools (expect 39 passed, 2 skipped) |
+| `tests` | `pip install -e ".[dev]"`, `pytest -q` without external tools (expect 133 passed, 2 skipped) |
 | `frontend` | Node 22, `npm ci`, `npm run build`; uploads `frontend/dist` |
-| `real-tools` | `sudo bash scripts/setup_sandbox_tools.sh`, `pcb-sentinel doctor`, `pytest -q` with real KiCad 9.0.3 + ngspice (expect 41 passed, 0 skipped), then `verify DemoBoard` (exit code 2 = HOLD, report + bundle exist) |
+| `real-tools` | `sudo bash scripts/setup_sandbox_tools.sh`, `pcb-sentinel doctor`, `pytest -q` with real KiCad 9.0.3 + ngspice (expect 135 passed, 0 skipped), then `verify DemoBoard` (exit code 2 = HOLD, report + bundle exist) |
 | `docker` | `docker build`, run container, check `/api/health`, `/api/toolchain` (`ngspice.available == true`) and the dashboard HTML |
 
-Local check that cannot run in this chat: there is no Docker daemon here, so the image build and the workflow itself were not executed; `pytest` (39 passed / 41 with real tools) and `npm ci && npm run build` were run directly.
+Local check that cannot run in this chat: there is no Docker daemon here, so the image build and the workflow itself were not executed; `pytest` (133 passed, 2 skipped without real tools; the 2 real-tool tests need KiCad 9 + ngspice) and `npm ci && npm run build` were run directly.
 
 ## Source layout
 
@@ -90,11 +106,12 @@ Local check that cannot run in this chat: there is no Docker daemon here, so the
 | --- | --- |
 | `pcb_sentinel/parsers/` | KiCad schematic/PCB, Gerber, Excellon, BOM, placement, 3D models, `.kicad_pro`, SPICE netlist extraction |
 | `pcb_sentinel/engine/checks/` | 31 checks: schematic, PCB (native DRC, route graph), cross-artifact, DFM (silk/mask), analysis, simulation |
-| `pcb_sentinel/engine/` | Orchestrator, profiles, repair planner/applier, reports, result bundle |
+| `pcb_sentinel/engine/` | Orchestrator, profiles, repair planner/applier, reports, result bundle, congestion, panel, eco, insights, toolkit, specialists, release |
+| `frontend/src/` | `main.ts`, `style.css`, `boardView.ts`, `charts.ts`, `p2.ts`, `heatmap.ts`, `panel.ts`, `insights.ts`, `toolkit.ts`, `specialists.ts` |
 | `pcb_sentinel/api/main.py` | FastAPI API + static dashboard, SSE live run |
 | `pcb_sentinel/cli.py`, `tools.py`, `intake.py`, `ir.py`, `models.py` | CLI, tool discovery/staging, safe ZIP intake, IR |
 | `frontend/` | Vanilla TypeScript + Vite dashboard (`src/`, `index.html`) |
-| `tests/` | pytest suite (41 tests; the 2 real-tool tests skip without kicad-cli 8+ / ngspice) |
+| `tests/` | pytest suite (135 tests; 2 real-tool tests skip without kicad-cli 8+ / ngspice) |
 | `samples/` | `DemoBoard.zip` (intentional defects) and `make_sample.py` generator |
 | `screenshots/` | Dashboard screenshots (`v13_*.png`) |
 
@@ -121,8 +138,8 @@ Every transaction works on a new copy (`data/projects/<pid>/work/<txn>`), shows 
 
 ## What is verified in this environment (v1.4)
 
-- `pytest`: **41 passed, 0 skipped** with real tools (root sandbox, `scripts/setup_sandbox_tools.sh`, `PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9`). Without `kicad-cli` 8+/ngspice the two real-tool tests in `tests/test_real_tools.py` skip (39 passed, 2 skipped). New tests in `tests/test_v13_features.py` use a strict fake `kicad-cli-9` that rejects relative paths and anything outside `/tmp`, `/home`, `/mnt` (simulating the chroot wrapper), plus synthetic boards for silk text, per-pad mask margins, via tenting, mask bridging and Tier B/C edits.
-- `frontend`: `npm run build` (tsc + vite) passes.
+- `pytest`: **133 passed, 2 skipped** without external tools. With KiCad 9 + ngspice installed (root sandbox, `scripts/setup_sandbox_tools.sh`, `PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9`), the two real-tool tests in `tests/test_real_tools.py` run instead of skipping (expected 135 passed, 0 skipped; not re-run for the v2 changes in this container). New tests in `tests/test_v13_features.py` use a strict fake `kicad-cli-9` that rejects relative paths and anything outside `/tmp`, `/home`, `/mnt` (simulating the chroot wrapper), plus synthetic boards for silk text, per-pad mask margins, via tenting, mask bridging and Tier B/C edits.
+- `frontend`: `npm run build` (tsc + vite) passes. The v2 dashboard views (Congestion heatmap, Panelization, Routing advisors, Fab tools, Specialist analyses, Insights & docs, Stack/3D/firmware, Reviews & release) were checked in a real browser for DemoBoard on the heatmap and existing views; the new v2 views were type-checked and built, and a smoke browser check is listed in the PR checks.
 - Browser check (real app, served by FastAPI through `vite preview`): boot loader shows and fades, DemoBoard import → Deep run → results (30 checks, 13 FAIL, 15 WARNING, 3 BLOCKED, 2 INCONCLUSIVE, gate HOLD), finding detail, PCB viewer with markers, simulation waveform, repair apply (toast + transaction + undo button), no page errors. Screenshots: `screenshots/v13_*.png`.
 - CLI: `verify samples/DemoBoard.zip --profile Deep --bundle` → 30 checks, gate HOLD, exit code 2.
 - **Real tools re-run (v1.3/v1.4)**: KiCad 9.0.3 `doctor` OK; `verify DemoBoard --profile Deep` gave 61 native ERC + 24 native DRC findings, ngspice 42 simulated the RC low-pass (the divider stays an analytical estimate), gate HOLD. Deep runs 30 of the 31 registered checks: `highspeed` belongs to the High-Speed profile only.
@@ -166,9 +183,17 @@ Every transaction works on a new copy (`data/projects/<pid>/work/<txn>`), shows 
 | --- | --- |
 | Compare two runs (new / resolved / worsened, coverage, gate transition) | Dashboard **Compare runs**, `GET /api/compare`, `pcb-sentinel compare A.json B.json` |
 | Project history, rename, retention cleanup (dry-run first), delete, support bundle, history export | Dashboard **Project history**, `/api/projects/{id}/...`, `/api/maintenance/cleanup` |
-| **Ask Sentinel** read-only explainer drawer. Off by default; `PCB_SENTINEL_ASSISTANT=local` (offline) or `cloud` (your key, per-question consent). Cannot change status, gate or repairs | Dashboard floating button, `/api/assistant/status`, `/api/jobs/{id}/assistant` |
+| **Ask Sentinel** read-only explainer drawer. Off by default; `PCB_SENTINEL_ASSISTANT=local` (offline, no key, no network, no paid service). Paid/cloud provider mode was removed. Cannot change status, gate or repairs | Dashboard floating button, `/api/assistant/status`, `/api/jobs/{id}/assistant` |
 | CI gate: `verify --fail-on hold|review|not-approved|never`, `--baseline report.json --fail-on-regression`, `ci_summary.md`, composite GitHub Action | `docs/CI_INTEGRATION.md`, `.github/actions/pcb-sentinel` |
 | Specialist analyses registry (DC drop, impedance, SPICE ready/blocked; thermal, SI/PI/RF planned; EMC not supported) | Simulation view card, `/api/jobs/{id}/adapters` |
+| Routing congestion heatmap (F07) - read-only routed-track density grid, hotspots, assumptions | Dashboard **Congestion heatmap**, `GET /api/jobs/{id}/congestion` |
+| Panelization planner (F19) - read-only rails, spacing, fiducials, tooling holes and panel fit | Dashboard **Panelization**, `GET /api/jobs/{id}/panelization` |
+| ECO draft (F38) - read-only engineering-change list between two runs | Dashboard **Reviews & release**, `GET /api/eco?a=&b=` |
+| Insights suite (F16/F26/F27/F29/F49/F50) - manufacturer profile manager, local search, structured design review, documentation generator, transparent benchmark, digital passport | Dashboard **Insights & docs** and **Fab profiles** tab, `/api/manufacturer-profiles`, `/api/jobs/{id}/search\|review\|documentation\|benchmark\|passport` |
+| Local toolkit (F06/F09/F10/F17/F18/F20/F21/F22/F23/F30/F31/F32/F35/F36/F37/F39/F40/F41/F42/F43/F45/F46/F48) - routing/trace advisors, unrouted recovery, Gerber/drill comparison, assembly feasibility, component risk, firmware metadata/trace, layer stack, 3D/exploded data, signal preview, local reviews/assignments/audit, lifecycle notes, alternative comparison, quote prep, voice/text command, evidence/release package | Dashboard **Routing advisors**, **Fab tools**, **Stack, 3D & firmware**, **Reviews & release**, `/api/jobs/{id}/...` |
+| Specialist local analyses (F01-F05/F08/F11-F15/F24/F25/F28/F33/F34/F44/F47) - net classification/criticality, copper resistance, via geometry, return path, differential pairs, safe passive testbench templates, Monte Carlo, worst-case corners, power-on sequence, thermal stress estimates, footprint/datasheet and derating comparison, root-cause suggestions, I2C/SPI/UART and boot/reset static review, power heatmap, regression verification | Dashboard **Specialist analyses**, `/api/jobs/{id}/net-classification\|net-criticality\|copper-resistance\|via-reliability\|return-path\|differential-pairs\|testbench-generator\|monte-carlo\|worst-case\|power-on-sequence\|thermal-stress\|footprint-datasheet\|derating\|root-cause\|protocol-audit\|boot-reset\|power-heatmap\|regression-verification` |
+
+All v2 local features follow the same honesty rules: missing inputs stay `BLOCKED`, `NOT_TESTED` or `LIMITED`; estimates are labelled `analytically_estimated`; they never claim physical measurement, field-solver accuracy, certification or a guaranteed working board. See [`docs/FEATURES_V2.md`](docs/FEATURES_V2.md) for the full F01-F50 capability matrix.
 
 ![Compare runs](docs/media/13-compare-runs.png)
 ![Project history](docs/media/14-project-history.png)
@@ -181,7 +206,6 @@ PCB Sentinel is local-first: every user runs it on their own machine with their 
 | Thing | Who pays |
 | --- | --- |
 | Using the app, CLI, reports, compare, history | The user (their own computer). Nothing is sent to the author. |
-| Ask Sentinel `local` mode | Free, offline. |
-| Ask Sentinel `cloud` mode | Only the person who sets their own `PCB_SENTINEL_ASSISTANT_API_KEY`. No key is bundled. It is refused when the server listens on a non-loopback address (so a shared/public host can never spend the owner's key) and is capped at 20 calls/hour (`PCB_SENTINEL_ASSISTANT_MAX_CALLS_PER_HOUR`). |
+| Ask Sentinel | Free, offline, local only. No paid/cloud provider mode exists. |
 | GitHub repo, releases, Actions on a public repo | Free for public repositories. |
-| A public hosted demo | **Costs the host.** Don't expose the Docker image publicly without auth and limits; keep `PCB_SENTINEL_ASSISTANT` unset there. |
+| External vendor/lifecycle/pricing data | Not used. Those features work from local files and manual input only; missing data is reported as `BLOCKED`. |

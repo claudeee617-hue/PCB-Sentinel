@@ -26,7 +26,14 @@ License: MIT (holder: claudeee617-hue, year 2026)
   undo. Repairs work on copies, never on the uploaded source.
 - Produces reports (HTML, JSON, result bundle zip) and a gate decision
   (PASS / HOLD / FAIL).
-- Serves a dashboard ("Aurora" UI) built with vanilla TypeScript + Vite.
+- Serves a dashboard ("Aurora" UI) built with vanilla TypeScript + Vite, including
+  v2 views: Congestion heatmap, Panelization, Routing advisors, Fab tools,
+  Specialist analyses, Insights & docs, Stack/3D/firmware, Reviews & release.
+- Adds v2 local deterministic modules: congestion (F07), panelization (F19),
+  ECO draft (F38), insights (F16/F26/F27/F29/F49/F50), toolkit
+  (F06/F09/F10/F17/F18/F20-F23/F30-F32/F35-F37/F39-F43/F45/F46/F48),
+  specialists (F01-F05/F08/F11-F15/F24/F25/F28/F33/F34/F44/F47) and a shared
+  release-package builder (F46).
 - CLI commands: `doctor`, `verify`, `serve`.
 
 ## What never happens
@@ -78,7 +85,7 @@ Install them with `bash scripts/setup_sandbox_tools.sh` (needs root).
 ```
 .venv/bin/pytest -q
 ```
-Expected: 41 passed, 1 warning (with real tools); 39 passed, 2 skipped (without).
+Expected: 135 passed, 1 warning (with real tools); 133 passed, 2 skipped (without real tools).
 
 ## Status matrix (P0 reliability)
 
@@ -95,11 +102,16 @@ Expected: 41 passed, 1 warning (with real tools); 39 passed, 2 skipped (without)
 
 | Item | Status |
 | --- | --- |
-| P2.1 Ask Sentinel (read-only, off by default; `local` offline mode, `cloud` BYO key + per-request consent) | Implemented in API (`/api/assistant/status`, `/api/jobs/{id}/assistant`); cloud path tested with a fake transport only, NOT TESTED against a real provider ; dashboard: Ask Sentinel drawer |
+| P2.1 Ask Sentinel (read-only, off by default; `local` offline mode only; paid/cloud provider mode removed) | Implemented in API (`/api/assistant/status`, `/api/jobs/{id}/assistant`) and dashboard drawer; tests prove no network call is made |
 | P2.2 Revision comparison (`/api/compare`, `pcb-sentinel compare`, `verify --baseline`) | Implemented (API + CLI + dashboard Compare view) |
 | P2.3 CI integration (`verify --fail-on`, `--fail-on-regression`, `ci_summary.md`, composite action `.github/actions/pcb-sentinel`, `docs/CI_INTEGRATION.md`) | Implemented; action NOT TESTED on GitHub Actions |
 | P2.4 Project/session management (rename, last opened, history export, dry-run retention cleanup, delete, support bundle without source/secrets) | Implemented (API + dashboard Project history view) |
 | P2.5 Specialist adapters registry (`/api/jobs/{id}/adapters`) | Partial (dashboard card on the Simulation view): DC drop + impedance estimates already existed; thermal and SI/PI/RF are planned, EMC not supported - reported honestly, no new solver added |
+| P2.6 Congestion heatmap (F07), panelization (F19), ECO draft (F38) | Implemented (API + dashboard views, read-only) |
+| P2.7 Insights suite (F16/F26/F27/F29/F49/F50) | Implemented (API + dashboard **Insights & docs** / **Fab profiles**) |
+| P2.8 Local toolkit (F06/F09/F10/F17/F18/F20-F23/F30-F32/F35-F37/F39-F43/F45/F46/F48) | Implemented (API + dashboard views; missing input -> BLOCKED) |
+| P2.9 Specialist local analyses (F01-F05/F08/F11-F15/F24/F25/F28/F33/F34/F44/F47) | Implemented as deterministic local estimates/advisories with explicit limits (API + dashboard **Specialist analyses**); no paid API, no physical measurement claims |
+| P2.10 Paid cloud assistant mode | Removed; Ask Sentinel is local-only and offline |
 
 ## Links
 - Repo: https://github.com/claudeee617-hue/PCB-Sentinel

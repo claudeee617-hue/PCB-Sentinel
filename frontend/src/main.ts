@@ -3,6 +3,11 @@ import { apiGet, apiPost, uploadZip, esc, pct, num, toast, getToken } from "./ap
 import { mountBoard, findingXY } from "./boardView";
 import { drawWaveform, drawDrillMap } from "./charts";
 import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapters, mountAssistant, P2_NAV_ICONS } from "./p2";
+import { initHeatmap, heatmapView, bindHeatmap } from "./heatmap";
+import { initPanel, panelView, bindPanel } from "./panel";
+import { initInsights, insightsView, bindInsights } from "./insights";
+import { initToolkit, advisorsView, fabToolsView, structureView, collabView, bindToolkit } from "./toolkit";
+import { initSpecialists, specialistsView, bindSpecialists } from "./specialists";
 
 const ICON_PATHS: Record<string, string> = {
   import: '<path d="M12 16V5"/><path d="m7 10 5-5 5 5"/><path d="M4 19h16"/>',
@@ -10,10 +15,18 @@ const ICON_PATHS: Record<string, string> = {
   live: '<path d="M2 12h4l3-7 5 14 3-7h5"/>',
   results: '<path d="M12 3 5 6v6c0 4 3 6.5 7 9 4-2.5 7-5 7-9V6z"/><path d="m9 12 2 2 4-4"/>',
   board: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  heatmap: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M9 6h6M6 9v6M18 9v6M9 18h6"/>',
   manufacturing: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M3 12h18"/>',
   assembly: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   simulation: '<path d="M3 12c2 0 2-6 4-6s2 12 4 12 2-10 4-10 2 4 6 4"/>',
   reports: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+  advisors: '<path d="M4 19 20 5"/><path d="M20 5v6M20 5h-6"/><circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/>',
+  fabtools: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><circle cx="12" cy="14" r="3"/><path d="M12 11v1M12 16v1M9 14h1M14 14h1"/>',
+  specialists: '<path d="M12 3 4 7v6c0 4 3.5 7.5 8 8 4.5-.5 8-4 8-8V7z"/><path d="M9 12h6M12 9v6"/>',
+  insights: '<path d="M4 19V5"/><path d="M4 19h16"/><path d="m7 15 3-4 3 3 4-6"/>',
+  structure: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/><path d="M12 13v10"/>',
+  collab: '<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 5 5"/>',
 };
 const LOGO = `<svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#818cf8"/></linearGradient></defs><path d="M13 6v-3M20 6v-3M27 6v-3M13 37v-3M20 37v-3M27 37v-3M6 13h-3M6 20h-3M6 27h-3M37 13h-3M37 20h-3M37 27h-3" stroke="url(#lg)" stroke-width="1.8" stroke-linecap="round"/><rect x="6.5" y="6.5" width="27" height="27" rx="8" stroke="url(#lg)" stroke-width="2" fill="rgba(34,211,238,.08)"/><rect class="m-chip" x="13" y="13" width="14" height="14" rx="3.5" fill="url(#lg)"/><circle cx="20" cy="20" r="2.4" fill="#06121e"/></svg>`;
 Object.assign(ICON_PATHS, P2_NAV_ICONS);
@@ -64,7 +77,7 @@ const S: any = {
   stream: null,
   lastSeq: 0,
   live: null,
-  run: { profile: "Deep", manufacturer: "generic-2layer", options: "" },
+  run: { profile: "", manufacturer: "", options: "" },
   board: { zoom: 1, panX: 0, panY: 0, layers: {}, selectedFindingId: "" },
   simCircuit: "",
   boardCleanup: null,
@@ -80,16 +93,24 @@ const VIEWS = [
   ["live", "Live run"],
   ["results", "Results & repair"],
   ["board", "PCB viewer"],
+  ["heatmap", "Congestion heatmap"],
   ["manufacturing", "Gerber & drill"],
+  ["panel", "Panelization"],
   ["assembly", "BOM & placement"],
   ["simulation", "Simulation"],
+  ["advisors", "Routing advisors"],
+  ["fabtools", "Fab tools"],
+  ["specialists", "Specialist analyses"],
+  ["insights", "Insights & docs"],
+  ["structure", "Stack, 3D & firmware"],
+  ["collab", "Reviews & release"],
   ["compare", "Compare runs"],
   ["history", "Project history"],
   ["reports", "Reports"],
 ];
 
 function needsJob(v: string) {
-  return ["live", "results", "board", "manufacturing", "assembly", "simulation", "reports", "compare"].includes(v) || (v === "history" && !S.project);
+  return ["live", "results", "board", "heatmap", "manufacturing", "panel", "assembly", "simulation", "advisors", "fabtools", "specialists", "insights", "structure", "collab", "reports", "compare"].includes(v) || (v === "history" && !S.project);
 }
 
 function badge(state: string) {
@@ -113,6 +134,10 @@ async function refreshMeta() {
   try {
     S.profiles = await apiGet("/api/profiles");
     S.toolchain = await apiGet("/api/toolchain");
+    const profs = Object.keys(S.profiles?.profiles || {});
+    if (!S.run.profile || !profs.includes(S.run.profile)) S.run.profile = S.profiles?.default_profile || profs[0] || "";
+    const mfrs = Object.keys(S.profiles?.manufacturers || {});
+    if (!S.run.manufacturer || !mfrs.includes(S.run.manufacturer)) S.run.manufacturer = S.profiles?.default_manufacturer || mfrs[0] || "";
   } catch (e: any) { toast(e.message, true); }
 }
 
@@ -598,7 +623,7 @@ function simulationView() {
   const keys = Object.keys(wfs);
   if (!keys.length) {
     return `<h1>Simulation viewer</h1><p class="sub">No simulated or analytically estimated circuits in this run.</p>
-    <div class="card"><p class="muted">Run the <b>Deep</b> or <b>High-Speed</b> profile to enable passive circuit extraction. If ngspice is not installed, circuits are computed with analytical estimates and clearly labeled as estimates.</p></div><div id="adapters-slot"></div>`;
+    <div class="card"><p class="muted">Run a profile that includes the simulation check (${(() => { const ps = Object.entries(S.profiles?.profiles || {}).filter(([, p]: any) => (p.checks || []).includes("simulation")).map(([k]) => k); return ps.length ? ps.map((p) => `<b>${esc(p)}</b>`).join(", ") : "see Fabrication profiles"})}) to enable passive circuit extraction. If ngspice is not installed, circuits are computed with analytical estimates and clearly labeled as estimates.</p></div><div id="adapters-slot"></div>`;
   }
   if (!S.simCircuit || !wfs[S.simCircuit]) S.simCircuit = keys[0];
   const wf = wfs[S.simCircuit];
@@ -656,9 +681,17 @@ function render() {
     case "live": mainHtml = liveView(); break;
     case "results": mainHtml = resultsView(); break;
     case "board": mainHtml = boardView(); break;
+    case "heatmap": mainHtml = heatmapView(); break;
     case "manufacturing": mainHtml = manufacturingView(); break;
+    case "panel": mainHtml = panelView(); break;
     case "assembly": mainHtml = assemblyView(); break;
     case "simulation": mainHtml = simulationView(); break;
+    case "advisors": mainHtml = advisorsView(); break;
+    case "fabtools": mainHtml = fabToolsView(); break;
+    case "specialists": mainHtml = specialistsView(); break;
+    case "insights": mainHtml = insightsView(); break;
+    case "structure": mainHtml = structureView(); break;
+    case "collab": mainHtml = collabView(); break;
     case "reports": mainHtml = reportsView(); break;
     case "compare": mainHtml = compareView(); break;
     case "history": mainHtml = historyView(); break;
@@ -677,7 +710,7 @@ function render() {
   const topbar = `<div class="topbar"><div class="crumb"><span class="slash">/</span><b>${esc(S.project?.name || "No project")}</b><span class="slash">/</span><span>${esc(currentLabel)}</span></div>${toolChips}${S.jobId ? `<span class="toolchip on"><i></i>job ${esc(S.jobId)}</span>` : ""}</div>`;
   const app = $("#app")!;
   app.innerHTML = `<div class="sidebar">\n      <div class="brand">${LOGO}
-      <div class="logo">PCB <span>Sentinel</span><small>verification cockpit &middot; v1.4.0</small></div></div>
+      <div class="logo">PCB <span>Sentinel</span><small>verification cockpit &middot; v${esc(S.toolchain?.version || "1.4.0")}</small></div></div>
       <div class="tagline">Verify what can be verified in software. Never hide an untested condition.</div>
       ${nav}
       <div class="side-foot"><span class="dot"></span>Local-first &middot; files stay here<br>No fake PASS. No 100% guarantee.</div>
@@ -685,10 +718,15 @@ function render() {
     <div class="main" id="mainwrap">${topbar}<div class="content view-enter" id="main">${mainHtml}</div></div>`;
   bind();
   if (S.view === "compare") bindCompare();
+  if (S.view === "panel") bindPanel();
   if (S.view === "history") bindHistory();
   runAnimations($("#main") || document);
   if (S.view === "simulation") drawSim();
   if (S.view === "board") mountBoardActive();
+  if (S.view === "heatmap") bindHeatmap();
+  if (S.view === "advisors" || S.view === "fabtools" || S.view === "structure" || S.view === "collab") bindToolkit();
+  if (S.view === "insights") bindInsights();
+  if (S.view === "specialists") bindSpecialists();
   if (S.view === "manufacturing") drawDrills();
   if (S.view === "simulation") mountAdapters();
   mountAssistant();
@@ -982,9 +1020,14 @@ window.addEventListener("resize", () => {
   if (S.view === "manufacturing") drawDrills();
 });
 
+initHeatmap({ S, render });
+initInsights({ S, render });
+initToolkit({ S, render });
+initSpecialists({ S, render });
 initP2({
   S, render, gateBadge, badge,
   openJob: (jid: string) => loadJob(jid, true),
   openProject, refreshProjects, confirmModal,
 });
+initPanel({ S, render });
 boot();

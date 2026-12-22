@@ -37,7 +37,7 @@ export function initP2(ctx: P2Ctx) {
   const S = C.S;
   S.cmp = S.cmp || { a: "", b: "", data: null, loading: false, error: "", tab: "new", key: "" };
   S.hist = S.hist || { sel: {}, cleanup: null, keep: 10, age: "", renaming: false };
-  S.chat = S.chat || { open: false, status: null, byJob: {}, busy: false, consent: false };
+  S.chat = S.chat || { open: false, status: null, byJob: {}, busy: false };
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.chat.open) { S.chat.open = false; mountAssistant(); } });
   mountAssistant();
 }
@@ -273,13 +273,12 @@ export function mountAssistant() {
   if (!S.jobId) { root.innerHTML = ""; return; }
   const st = chat.status;
   const msgs = chatFor();
-  const modeTxt = !st ? "…" : st.enabled ? (st.mode === "cloud" ? "Cloud · your key" : "Local · offline") : "Off";
+  const modeTxt = !st ? "…" : st.enabled ? "Local · offline" : "Off";
   const fab = `<button class="p2-fab ${chat.open ? "hide" : ""}" id="p2-fab" aria-label="Open Ask Sentinel assistant">${p2Icon("spark", 18)}<span>Ask Sentinel</span></button>`;
   let inner: string;
   if (st && !st.enabled) {
     inner = `<div class="p2-off"><div class="p2-off-ico">${p2Icon("spark", 26)}</div><h3>Ask Sentinel is off</h3><p class="muted">An optional, read-only explainer for this run's findings. It cannot change statuses, the release gate, apply repairs or approve fabrication. It is off by default.</p>
-      <div class="p2-code"><div class="small muted">Offline, on this machine only (no key, nothing leaves it):</div><code>PCB_SENTINEL_ASSISTANT=local pcb-sentinel serve</code>
-      <div class="small muted" style="margin-top:8px">Or an external model with your own key - sends finding text only, never project files, and asks consent per question:</div><code>PCB_SENTINEL_ASSISTANT=cloud<br>PCB_SENTINEL_ASSISTANT_API_KEY=…<br>PCB_SENTINEL_ASSISTANT_MODEL=…</code></div></div>`;
+      <div class="p2-code"><div class="small muted">Offline, on this machine only (no key, no network, no cost):</div><code>PCB_SENTINEL_ASSISTANT=local pcb-sentinel serve</code></div></div>`;
   } else {
     const list = msgs.length ? msgs.map((m: any) => m.role === "user"
       ? `<div class="p2-msg u"><div class="p2-bub">${esc(m.text)}</div></div>`
@@ -287,7 +286,7 @@ export function mountAssistant() {
       : `<div class="p2-hello"><div class="p2-hello-ico">${p2Icon("spark", 22)}</div><b>Ask about this run</b><span class="muted small">Answers are grounded in the recorded findings and tool states, with the evidence linked.</span></div>`;
     const busy = chat.busy ? `<div class="p2-msg a"><div class="p2-bub p2-typing"><i></i><i></i><i></i></div></div>` : "";
     const chips = `<div class="p2-starters">${STARTERS.map((s) => `<button class="p2-sugg" data-ask="${esc(s)}" ${chat.busy ? "disabled" : ""}>${esc(s)}</button>`).join("")}</div>`;
-    const consent = st?.mode === "cloud" ? `<label class="p2-consent"><input type="checkbox" id="p2-consent" ${chat.consent ? "checked" : ""}> I agree to send this run's finding text to the external provider (my key, my cost).</label>` : "";
+    const consent = "";
     inner = `<div class="p2-scroll" id="p2-scroll" aria-live="polite">${list}${busy}</div>${msgs.length ? "" : chips}${consent}
       <form id="p2-form" class="p2-composer"><input id="p2-input" autocomplete="off" placeholder="Ask about a finding, a net, a fix…" aria-label="Your question" ${chat.busy ? "disabled" : ""}><button class="primary" type="submit" aria-label="Send" ${chat.busy ? "disabled" : ""}>${p2Icon("send", 16)}</button></form>`;
   }
@@ -312,7 +311,7 @@ async function ask(q: string) {
   msgs.push({ role: "user", text: q });
   chat.busy = true; mountAssistant();
   try {
-    const r = await apiPost(`/api/jobs/${S.jobId}/assistant`, { question: q, consent_cloud: !!chat.consent });
+    const r = await apiPost(`/api/jobs/${S.jobId}/assistant`, { question: q });
     msgs.push({ role: "assistant", text: r.answer, refs: r.references, unc: r.uncertainty });
   } catch (e: any) { msgs.push({ role: "assistant", text: e.message, err: true }); }
   chat.busy = false; mountAssistant();
@@ -323,7 +322,6 @@ function bindAssistant() {
   $("#p2-fab")?.addEventListener("click", async () => { chat.open = true; mountAssistant(); await ensureStatus(); mountAssistant(); });
   $("#p2-close")?.addEventListener("click", () => { chat.open = false; mountAssistant(); });
   $("#p2-clear")?.addEventListener("click", () => { S.chat.byJob[S.jobId] = []; mountAssistant(); });
-  $("#p2-consent")?.addEventListener("change", (e) => { chat.consent = (e.target as HTMLInputElement).checked; });
   $("#p2-form")?.addEventListener("submit", (e) => { e.preventDefault(); const i = $("#p2-input") as HTMLInputElement; const v = i.value; i.value = ""; ask(v); });
   $$("[data-ask]").forEach((b) => b.addEventListener("click", () => ask(b.dataset.ask!)));
   $$(".p2-fid").forEach((b) => b.addEventListener("click", () => {
