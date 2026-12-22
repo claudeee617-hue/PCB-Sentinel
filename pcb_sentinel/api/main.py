@@ -26,6 +26,9 @@ from ..engine import panel as panel_mod
 
 
 from ..engine import eco as eco_mod
+
+
+from ..engine import congestion as congestion_mod
 from ..engine import projects_admin as admin_mod
 from ..engine import repair as repair_mod
 from ..engine import testbench as testbench_mod
@@ -642,6 +645,17 @@ def compare_runs(a: str, b: str):
 def get_eco(a: str, b: str):
     """Draft engineering-change list between baseline run A and candidate run B. Read-only."""
     return eco_mod.build_eco(_need_job(a), _need_job(b))
+
+
+@app.get("/api/jobs/{jid}/congestion")
+def job_congestion(jid: str, cell_mm: float = Query(congestion_mod.DEFAULT_CELL_MM)):
+    """Read-only routing congestion grid from the parsed board IR."""
+    job = _need_job(jid)
+    board = (job.get("ir_summary") or {}).get("board")
+    try:
+        return {"congestion": congestion_mod.compute_heatmap(board, {"cell_mm": cell_mm})}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/assistant/status")

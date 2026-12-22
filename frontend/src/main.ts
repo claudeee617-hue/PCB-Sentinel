@@ -7,6 +7,7 @@ import { initP2, compareView, bindCompare, historyView, bindHistory, mountAdapte
 import { initPanel, panelView, bindPanel } from "./panel";
 
 installAuthedDownloads();
+import { initHeatmap, heatmapView, bindHeatmap } from "./heatmap";
 
 const ICON_PATHS: Record<string, string> = {
   import: '<path d="M12 16V5"/><path d="m7 10 5-5 5 5"/><path d="M4 19h16"/>',
@@ -14,6 +15,7 @@ const ICON_PATHS: Record<string, string> = {
   live: '<path d="M2 12h4l3-7 5 14 3-7h5"/>',
   results: '<path d="M12 3 5 6v6c0 4 3 6.5 7 9 4-2.5 7-5 7-9V6z"/><path d="m9 12 2 2 4-4"/>',
   board: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  heatmap: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M9 6h6M6 9v6M18 9v6M9 18h6"/>',
   manufacturing: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M3 12h18"/>',
   assembly: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -102,6 +104,7 @@ const VIEWS = [
   ["board", "PCB viewer"],
   ["nets", "Net explorer"],
   ["viewer3d", "3D viewer"],
+  ["heatmap", "Congestion heatmap"],
   ["manufacturing", "Gerber & drill"],
   ["panel", "Panelization"],
   ["assembly", "BOM & placement"],
@@ -115,7 +118,7 @@ const VIEWS = [
 ];
 
 function needsJob(v: string) {
-  return ["live", "results", "board", "nets", "viewer3d", "manufacturing", "assembly", "simulation", "reports", "compare", "bomassist", "testbench", "datasheets", "panel"].includes(v) || (v === "history" && !S.project);
+  return ["live", "results", "board", "nets", "viewer3d", "manufacturing", "assembly", "simulation", "reports", "compare", "bomassist", "testbench", "datasheets", "panel", "heatmap"].includes(v) || (v === "history" && !S.project);
 }
 
 function badge(state: string) {
@@ -876,6 +879,7 @@ function render() {
     case "board": mainHtml = boardView(); break;
     case "nets": mainHtml = netExplorerView(); break;
     case "viewer3d": mainHtml = viewer3DView(); break;
+    case "heatmap": mainHtml = heatmapView(); break;
     case "manufacturing": mainHtml = manufacturingView(); break;
     case "panel": mainHtml = panelView(); break;
     case "assembly": mainHtml = assemblyView(); break;
@@ -915,6 +919,7 @@ function render() {
   if (S.view === "simulation") drawSim();
   if (S.view === "board") mountBoardActive();
   if (S.view === "viewer3d") mount3DActive();
+  if (S.view === "heatmap") bindHeatmap();
   if (S.view === "manufacturing") drawDrills();
   if (S.view === "simulation") mountAdapters();
   if (S.view === "testbench") mountTestbench();
@@ -1289,6 +1294,7 @@ window.addEventListener("resize", () => {
   if (S.view === "manufacturing") drawDrills();
 });
 
+initHeatmap({ S, render });
 initP2({
   S, render, gateBadge, badge,
   openJob: (jid: string) => loadJob(jid, true),
