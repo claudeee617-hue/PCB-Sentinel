@@ -6,7 +6,7 @@ tool for KiCad projects. It reads a KiCad project archive, runs many checks, sim
 circuits, plans repairs, and shows results in a dashboard and reports.
 
 Repository: https://github.com/claudeee617-hue/PCB-Sentinel
-License: MIT (holder: claudeee617-hue, year 2026)
+License: MIT (holder: Aniket Raj, year 2026)
 
 ## What it does
 - Parses KiCad schematics (.kicad_sch), PCBs (.kicad_pcb), Gerber, Excellon, BOM,
