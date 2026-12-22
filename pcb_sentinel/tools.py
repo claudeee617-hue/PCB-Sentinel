@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import glob
 import ntpath
 import os
 import re
@@ -48,24 +49,34 @@ def _is_windows() -> bool:
     return os.name == "nt"
 
 
-WINDOWS_KICAD_MIN_VERSION = (10, 0, 0)
-WINDOWS_KICAD_MAX_VERSION = (10, 0, 9)
-
-
-def _windows_kicad_version_supported(version_text: str) -> bool:
-    """Windows native toolchain requires KiCad CLI 10.0.0 through 10.0.9."""
-    match = re.search(r"(?<![\w.])(10\.0\.\d+)(?![\w.])", version_text or "")
+def _version_dir_key(path: str) -> tuple[int, int, str]:
+    """Sort versioned KiCad install folders newest-first without a fixed allowlist."""
+    match = re.fullmatch(r"(\d+)\.(\d+)(?:\.\d+)?", os.path.basename(path))
     if not match:
-        return False
-    version = tuple(int(part) for part in match.group(1).split("."))
-    return WINDOWS_KICAD_MIN_VERSION <= version <= WINDOWS_KICAD_MAX_VERSION
+        return (-1, -1, os.path.basename(path).lower())
+    return (int(match.group(1)), int(match.group(2)), "")
+
+
+def _versioned_kicad_bin_candidates(base: str, executable: str) -> list[str]:
+    candidates: list[str] = []
+    version_dirs = [path for path in glob.glob(os.path.join(base, "*")) if os.path.isdir(path)]
+    version_dirs.sort(key=_version_dir_key, reverse=True)
+    candidates.extend(os.path.join(path, "bin", executable) for path in version_dirs)
+    candidates.append(os.path.join(base, "bin", executable))
+    # Common paths are retained for deterministic diagnostics and test fixtures.
+    # Any other existing versioned folder is still discovered dynamically above.
+    for version in ("12.0", "11.0", "10.1", "10.0", "9.0", "8.0", "7.0"):
+        candidate = os.path.join(base, version, "bin", executable)
+        if candidate not in candidates:
+            candidates.append(candidate)
+    return candidates
 
 
 def windows_tool_candidates(tool_name: str, environ: dict | None = None) -> list[str]:
-    """Return standard Windows install paths, with KiCad 10 preferred.
+    """Return candidate paths across KiCad releases; no major/minor allowlist.
 
-    This helper is intentionally independent of the running OS so its path
-    ordering can be tested on non-Windows CI runners.
+    Existing versioned install folders are inspected dynamically, including future
+    major/minor release folders. This helper is OS-independent for CI testing.
     """
     env = os.environ if environ is None else environ
     roots: list[str] = []
@@ -74,30 +85,36 @@ def windows_tool_candidates(tool_name: str, environ: dict | None = None) -> list
         if root and root not in roots:
             roots.append(root)
 
-    versions = ("10.0", "9.0", "8.0")
     candidates: list[str] = []
     if tool_name == "kicad-cli":
         for root in roots:
-            candidates.extend(os.path.join(root, "KiCad", version, "bin", "kicad-cli.exe")
-                              for version in versions)
+            candidates.extend(_versioned_kicad_bin_candidates(os.path.join(root, "KiCad"), "kicad-cli.exe"))
         local = env.get("LOCALAPPDATA", "").strip()
         if local:
-            candidates.extend(os.path.join(local, "Programs", "KiCad", version, "bin", "kicad-cli.exe")
-                              for version in versions)
+            candidates.extend(_versioned_kicad_bin_candidates(
+                os.path.join(local, "Programs", "KiCad"), "kicad-cli.exe"
+            ))
     elif tool_name == "ngspice":
         for root in roots:
-            candidates.extend(os.path.join(root, "KiCad", version, "bin", "ngspice.exe")
-                              for version in versions)
+            candidates.extend(_versioned_kicad_bin_candidates(os.path.join(root, "KiCad"), "ngspice.exe"))
             candidates.append(os.path.join(root, "ngspice", "bin", "ngspice.exe"))
         local = env.get("LOCALAPPDATA", "").strip()
         if local:
+            tools_root = os.path.join(local, "PCB-Sentinel", "tools")
+            for install in glob.glob(os.path.join(tools_root, "ngspice-*")):
+                for relative in (
+                    os.path.join("Spice64", "bin", "ngspice.exe"),
+                    os.path.join("bin", "ngspice.exe"),
+                    "ngspice.exe",
+                ):
+                    candidates.append(os.path.join(install, relative))
             candidates.extend([
-                os.path.join(local, "PCB-Sentinel", "tools", "ngspice-47", "Spice64", "bin", "ngspice.exe"),
-                os.path.join(local, "PCB-Sentinel", "tools", "ngspice-47", "bin", "ngspice.exe"),
-                os.path.join(local, "PCB-Sentinel", "tools", "ngspice-47", "ngspice.exe"),
+                os.path.join(tools_root, "ngspice-47", "Spice64", "bin", "ngspice.exe"),
+                os.path.join(tools_root, "ngspice-47", "bin", "ngspice.exe"),
+                os.path.join(tools_root, "ngspice-47", "ngspice.exe"),
             ])
-        drive = env.get("SystemDrive", "C:").rstrip("\\/")
-        candidates.append(ntpath.join(drive + "\\", "Spice64", "bin", "ngspice.exe"))
+        drive = env.get("SystemDrive", "C:").rstrip("\\\\/")
+        candidates.append(ntpath.join(drive + "\\\\", "Spice64", "bin", "ngspice.exe"))
     return list(dict.fromkeys(candidates))
 
 
@@ -162,16 +179,11 @@ def detect_toolchain() -> dict:
         info.path = kicad
         if ver:
             info.version = ver
-            if _is_windows() and not _windows_kicad_version_supported(ver):
-                info.available = False
-                info.state = "BLOCKED"
-                info.note = (
-                    f"BLOCKED: Windows native verification requires KiCad CLI 10.0.0 through 10.0.9; "
-                    f"detected KiCad {ver} at {kicad}. Install a supported KiCad 10.0.x release."
-                )
-            else:
-                info.available = True
-                info.state = "AVAILABLE"
+            # Version is informational only. Native feature availability is
+            # decided by probing the specific CLI command, not by a release
+            # range that would reject future KiCad builds.
+            info.available = True
+            info.state = "AVAILABLE"
         else:
             info.available = False
             info.version = ""
@@ -245,27 +257,31 @@ def run_toolchain_self_test() -> dict:
         "note": kicad.get("note", "kicad-cli is not available"),
     }
     if kicad.get("available"):
-        reason = native_checks_unsupported_reason(kicad)
-        if reason:
-            kresult["note"] = reason
+        kpath = kicad["path"]
+        kresult["checks"] = {
+            "schematic_erc_cli": _run_cli_smoke(kpath, ["sch", "erc", "--help"]),
+            "pcb_drc_cli": _run_cli_smoke(kpath, ["pcb", "drc", "--help"]),
+        }
+        check_states = [value["state"] for value in kresult["checks"].values()]
+        failures = [
+            f"{name}: {value['note']}" for name, value in kresult["checks"].items()
+            if value["state"] != "PASS"
+        ]
+        if all(state == "PASS" for state in check_states):
+            kresult["state"] = "PASS"
+            kresult["note"] = (
+                "KiCad ERC/DRC command entry points are executable. "
+                "This does not mean an uploaded design has passed ERC or DRC."
+            )
+        elif any(state == "PASS" for state in check_states):
+            kresult["state"] = "PARTIAL"
+            kresult["note"] = "Some native KiCad commands are available; " + "; ".join(failures)
         else:
-            kpath = kicad["path"]
-            kresult["checks"] = {
-                "schematic_erc_cli": _run_cli_smoke(kpath, ["sch", "erc", "--help"]),
-                "pcb_drc_cli": _run_cli_smoke(kpath, ["pcb", "drc", "--help"]),
-            }
-            if all(value["state"] == "PASS" for value in kresult["checks"].values()):
-                kresult["state"] = "PASS"
-                kresult["note"] = (
-                    "KiCad ERC/DRC command entry points are executable. "
-                    "This does not mean an uploaded design has passed ERC or DRC."
-                )
-            else:
-                failures = [
-                    f"{name}: {value['note']}" for name, value in kresult["checks"].items()
-                    if value["state"] != "PASS"
-                ]
-                kresult["note"] = "; ".join(failures)
+            kresult["state"] = "BLOCKED"
+            kresult["note"] = (
+                "The installed KiCad CLI was detected, but the required ERC/DRC command "
+                "entry points are unavailable: " + "; ".join(failures)
+            )
     results["kicad-cli"] = kresult
 
     ng = detected.get("ngspice", {})
@@ -327,17 +343,10 @@ def parse_kicad_version_text(text: str) -> str:
     return f"{m.group(1)}.{m.group(2)}" if m else ""
 
 
-NATIVE_CHECKS_MIN_MAJOR = 8
-
-
 def native_checks_unsupported_reason(tool: dict) -> str:
-    """Empty string if kicad-cli can run ERC/DRC; otherwise why not (the commands exist only in KiCad 8+)."""
+    """Return a reason only when the CLI is absent; feature support is probed per command."""
     if not tool:
         return "kicad-cli is not available"
     if tool.get("available") is False:
         return tool.get("note") or "kicad-cli is not available"
-    m = re.search(r"(\d+)\.(\d+)", (tool or {}).get("version", "") or "")
-    if m and int(m.group(1)) < NATIVE_CHECKS_MIN_MAJOR:
-        return (f"kicad-cli {m.group(1)}.{m.group(2)} has no `pcb drc` / `sch erc` commands "
-                f"(added in KiCad {NATIVE_CHECKS_MIN_MAJOR}.0); install KiCad {NATIVE_CHECKS_MIN_MAJOR} or newer")
     return ""
