@@ -47,7 +47,7 @@ export PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9   # needed for native E
 
 ### Windows toolchain (local Python runtime)
 
-On Windows, any installed KiCad release with a working kicad-cli is eligible for discovery; PCB Sentinel does not block users by major/minor version. The setup helper searches standard and registry-registered custom paths, selects the newest detected CLI, and the Toolchain self-test probes ERC and DRC commands independently. Commands/features missing from a particular build are marked BLOCKED without disabling the rest of the product. A working bundled/system ngspice version is accepted; verified ngspice 47 is installed only when none is found. A weekly GitHub Actions release watcher checks KiCad's official stable download version and release announcements, then opens an issue when they change. See [Windows install details](docs/INSTALL.md).
+On Windows, any installed KiCad release with a working kicad-cli is eligible for discovery; PCB Sentinel does not block users by major/minor version. The setup helper searches standard and registry-registered custom paths, selects the newest detected CLI, and the Toolchain self-test probes ERC and DRC commands independently. Commands/features missing from a particular build are marked BLOCKED without disabling the rest of the product. A working bundled/system ngspice version is accepted; verified ngspice 47 is installed only when none is found. A daily GitHub Actions release watcher checks KiCad's official stable download version and release announcements, then opens an issue when they change. See [Windows install details](docs/INSTALL.md).
 
 ## Dashboard
 
