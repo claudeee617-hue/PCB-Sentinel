@@ -9,100 +9,42 @@
     <title>PCB Sentinel - Hardware verification cockpit</title>
     <style>
       /* Boot loader styles are inline so they paint before the JS bundle loads. */
-      html, body { margin: 0; background: #060911; color: #e8eefc; }
-      #boot {
-        position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column;
-        align-items: center; justify-content: center; gap: 18px; overflow: hidden;
-        background:
-          radial-gradient(700px 420px at 50% 38%, rgba(34, 211, 238, .14), transparent 70%),
-          radial-gradient(520px 360px at 70% 70%, rgba(129, 140, 248, .12), transparent 70%),
-          #060911;
-        font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
-        transition: opacity .55s ease, visibility .55s ease;
-      }
-      #boot.hide { opacity: 0; visibility: hidden; pointer-events: none; }
-      #boot::before {
-        content: ""; position: absolute; inset: 0; opacity: .35;
-        background-image: linear-gradient(rgba(148,163,184,.07) 1px, transparent 1px),
-                          linear-gradient(90deg, rgba(148,163,184,.07) 1px, transparent 1px);
-        background-size: 44px 44px;
-        -webkit-mask-image: radial-gradient(circle at 50% 45%, #000 0%, transparent 70%);
-        mask-image: radial-gradient(circle at 50% 45%, #000 0%, transparent 70%);
-      }
-      .boot-inner { position: relative; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 24px; }
-      .boot-svg { width: min(420px, 78vw); height: auto; overflow: visible; filter: drop-shadow(0 0 18px rgba(34,211,238,.25)); }
-      .boot-svg .trace { fill: none; stroke: rgba(34,211,238,.22); stroke-width: 2; stroke-linecap: round; }
-      .boot-svg .trace.live {
-        stroke: #22d3ee; stroke-width: 2.4;
-        stroke-dasharray: 40 260; stroke-dashoffset: 300;
-        animation: bootDash 2.4s cubic-bezier(.4,0,.2,1) infinite;
-        filter: drop-shadow(0 0 5px rgba(34,211,238,.9));
-      }
-      .boot-svg .trace.live.d2 { animation-delay: .55s; stroke: #818cf8; filter: drop-shadow(0 0 5px rgba(129,140,248,.9)); }
-      .boot-svg .trace.live.d3 { animation-delay: 1.05s; }
-      .boot-svg .trace.live.d4 { animation-delay: 1.5s; stroke: #818cf8; filter: drop-shadow(0 0 5px rgba(129,140,248,.9)); }
-      .boot-svg .pad { fill: #0b1424; stroke: rgba(148,163,184,.5); stroke-width: 1.4; }
-      .boot-svg .pad.on { stroke: #22d3ee; animation: bootPad 2.4s ease-in-out infinite; }
-      .boot-svg .chip { fill: #0a1322; stroke: #22d3ee; stroke-width: 1.8; }
-      .boot-svg .chip-core { fill: none; stroke: rgba(129,140,248,.7); stroke-width: 1.2; rx: 4; animation: bootChip 1.8s ease-in-out infinite; }
-      .boot-svg .pin { stroke: rgba(148,163,184,.55); stroke-width: 2; stroke-linecap: round; }
-      .boot-svg .scan { fill: rgba(34,211,238,.10); animation: bootScan 2.2s ease-in-out infinite; }
-      .boot-brand { font-size: 13px; font-weight: 800; letter-spacing: .42em; text-transform: uppercase; color: #e8eefc; }
-      .boot-brand b { color: #22d3ee; font-weight: 800; }
-      .boot-bar { width: min(320px, 64vw); height: 4px; border-radius: 99px; background: rgba(148,163,184,.16); overflow: hidden; position: relative; }
-      .boot-bar > i { display: block; height: 100%; width: 8%; border-radius: 99px; background: linear-gradient(90deg, #22d3ee, #818cf8); transition: width .45s cubic-bezier(.2,.8,.2,1); position: relative; }
-      .boot-bar > i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.65), transparent); animation: bootShine 1.3s linear infinite; }
-      .boot-status { font-size: 12px; color: #8896b0; letter-spacing: .04em; min-height: 16px; font-variant-numeric: tabular-nums; }
-      .boot-hint { font-size: 11px; color: #4f5d78; letter-spacing: .06em; }
-      @keyframes bootDash { 0% { stroke-dashoffset: 300; } 100% { stroke-dashoffset: 0; } }
-      @keyframes bootPad { 0%,100% { stroke: rgba(148,163,184,.5); } 50% { stroke: #22d3ee; } }
-      @keyframes bootChip { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
-      @keyframes bootScan { 0%,100% { transform: translateY(-14px); opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } 100% { transform: translateY(30px); } }
-      @keyframes bootShine { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
-      @media (prefers-reduced-motion: reduce) {
-        .boot-svg .trace.live, .boot-svg .chip-core, .boot-svg .pad.on, .boot-svg .scan, .boot-bar > i::after { animation: none; }
-      }
+      html, body { margin:0; background:#060911; color:#e8eefc; }
+      #boot { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px;
+        font-family:"Inter","Segoe UI",system-ui,sans-serif; transition:opacity .6s, transform .6s, visibility .6s;
+        background:radial-gradient(600px 600px at 50% 42%,rgba(34,211,238,.16),transparent 70%),radial-gradient(500px 400px at 75% 75%,rgba(192,132,252,.14),transparent 70%),#060911; }
+      #boot.hide { opacity:0; visibility:hidden; transform:scale(1.08); pointer-events:none; }
+      .radar { position:relative; width:min(240px,62vw); aspect-ratio:1; border-radius:50%; display:grid; place-items:center;
+        background:repeating-radial-gradient(circle,transparent 0 29px,rgba(34,211,238,.2) 30px 31px); box-shadow:0 0 60px rgba(34,211,238,.22); }
+      .radar::before { content:""; position:absolute; inset:0; border-radius:50%; background:conic-gradient(transparent 0 65%,rgba(34,211,238,.5)); animation:spin 1.8s linear infinite; }
+      .radar svg { position:relative; width:46%; filter:drop-shadow(0 0 14px #22d3ee); animation:beat 1.8s ease-in-out infinite; }
+      .boot-brand { font-size:clamp(20px,6vw,30px); font-weight:800; letter-spacing:.28em; margin-top:10px;
+        background:linear-gradient(90deg,#22d3ee,#818cf8,#c084fc,#22d3ee) 0 0/300% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:flow 3s linear infinite; }
+      .boot-pct { font:700 34px ui-monospace,Menlo,monospace; font-variant-numeric:tabular-nums; }
+      .boot-bar { width:min(320px,70vw); height:6px; border-radius:99px; background:rgba(148,163,184,.16); overflow:hidden; }
+      .boot-bar > i { display:block; height:100%; width:8%; border-radius:99px; background:linear-gradient(90deg,#22d3ee,#818cf8,#c084fc); box-shadow:0 0 12px #22d3ee; transition:width .5s; }
+      .boot-status { font-size:13px; color:#9aa8c2; min-height:18px; }
+      .boot-hint { font-size:11px; color:#64748b; letter-spacing:.1em; }
+      @keyframes spin { to { transform:rotate(1turn); } }
+      @keyframes beat { 50% { transform:scale(1.08); } }
+      @keyframes flow { to { background-position:300% 0; } }
+      @media (prefers-reduced-motion:reduce) { .radar::before,.radar svg,.boot-brand { animation:none; } }
     </style>
   </head>
   <body>
     <a class="skip-link" href="#app">Skip to main content</a>
     <div id="boot" role="status" aria-live="polite" aria-label="Loading PCB Sentinel">
-      <div class="boot-inner">
-        <svg class="boot-svg" viewBox="0 0 320 140" aria-hidden="true">
-          <path class="trace" d="M8 28 H64 V54 H132" />
-          <path class="trace live" d="M8 28 H64 V54 H132" />
-          <path class="trace" d="M188 54 H252 V26 H312" />
-          <path class="trace live d2" d="M188 54 H252 V26 H312" />
-          <path class="trace" d="M8 112 H56 V92 H132" />
-          <path class="trace live d3" d="M8 112 H56 V92 H132" />
-          <path class="trace" d="M188 92 H244 V114 H312" />
-          <path class="trace live d4" d="M188 92 H244 V114 H312" />
-          <circle class="pad on" cx="8" cy="28" r="3.4" />
-          <circle class="pad" cx="312" cy="26" r="3.4" />
-          <circle class="pad on" cx="8" cy="112" r="3.4" />
-          <circle class="pad" cx="312" cy="114" r="3.4" />
-          <g class="pin">
-            <line x1="140" y1="46" x2="140" y2="36" /><line x1="152" y1="46" x2="152" y2="36" />
-            <line x1="164" y1="46" x2="164" y2="36" /><line x1="176" y1="46" x2="176" y2="36" />
-            <line x1="140" y1="96" x2="140" y2="106" /><line x1="152" y1="96" x2="152" y2="106" />
-            <line x1="164" y1="96" x2="164" y2="106" /><line x1="176" y1="96" x2="176" y2="106" />
-            <line x1="128" y1="58" x2="118" y2="58" /><line x1="128" y1="70" x2="118" y2="70" />
-            <line x1="128" y1="82" x2="118" y2="82" /><line x1="192" y1="58" x2="202" y2="58" />
-            <line x1="192" y1="70" x2="202" y2="70" /><line x1="192" y1="82" x2="202" y2="82" />
-          </g>
-          <rect class="chip" x="128" y="46" width="64" height="50" rx="10" />
-          <circle class="chip-core" cx="152" cy="64" r="4" />
-          <rect class="scan" x="132" y="70" width="56" height="4" rx="2" />
-          <circle cx="140" cy="80" r="2.4" fill="#818cf8" />
-          <circle cx="152" cy="80" r="2.4" fill="rgba(148,163,184,.5)" />
-          <circle cx="164" cy="80" r="2.4" fill="rgba(148,163,184,.5)" />
-          <circle cx="176" cy="80" r="2.4" fill="rgba(148,163,184,.5)" />
+      <div class="radar" aria-hidden="true">
+        <svg viewBox="0 0 64 72" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M32 4 58 14v20c0 17-11 28-26 34C17 62 6 51 6 34V14Z" fill="#0a1322"/>
+          <path d="M20 26h9l8 10h8M20 46h13l6-10" stroke="#818cf8"/><circle cx="20" cy="26" r="3"/><circle cx="45" cy="36" r="3"/><circle cx="20" cy="46" r="3"/>
         </svg>
-        <div class="boot-brand">PCB <b>Sentinel</b></div>
-        <div class="boot-bar"><i id="boot-bar"></i></div>
-        <div class="boot-status" id="boot-status">Waking local workspace</div>
-        <div class="boot-hint">LOCAL-FIRST &middot; FILES STAY ON THIS MACHINE</div>
       </div>
+      <div class="boot-brand">PCB SENTINEL</div>
+      <div class="boot-pct" id="boot-pct" aria-hidden="true">8%</div>
+      <div class="boot-bar"><i id="boot-bar"></i></div>
+      <div class="boot-status" id="boot-status">Waking local workspace</div>
+      <div class="boot-hint">LOCAL-FIRST &middot; FILES STAY ON THIS MACHINE</div>
     </div>
     <main id="app" role="main" tabindex="-1"></main>
     <noscript><p style="padding:24px">PCB Sentinel needs JavaScript enabled.</p></noscript>

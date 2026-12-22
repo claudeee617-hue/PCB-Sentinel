@@ -1342,6 +1342,8 @@ function bootStatus(text: string, pct?: number) {
   if (st) st.textContent = text;
   const bar = document.getElementById("boot-bar");
   if (bar && pct !== undefined) bar.style.width = pct + "%";
+  const num = document.getElementById("boot-pct");
+  if (num && pct !== undefined) num.textContent = pct + "%";
 }
 
 async function boot() {
@@ -1360,7 +1362,7 @@ async function boot() {
   const el = document.getElementById("boot");
   if (el) {
     const elapsed = performance.now() - ((window as any).__bootStart || performance.now());
-    const wait = Math.max(300, 1200 - elapsed);
+    const wait = Math.max(300, 1800 - elapsed);
     setTimeout(() => { el.classList.add("hide"); setTimeout(() => el.remove(), 700); }, wait);
   }
 }
