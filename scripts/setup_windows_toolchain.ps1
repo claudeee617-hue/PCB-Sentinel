@@ -30,15 +30,16 @@ if ($env:LOCALAPPDATA) {
     $KiCadCandidates += Join-Path $env:LOCALAPPDATA "Programs\KiCad\10.0\bin\kicad-cli.exe"
 }
 
-# Some KiCad Windows installers register a per-user custom install root.
-# Use both InstallLocation and DisplayIcon so paths such as C:\Users\<user>\bin are covered.
+# Some Windows installs use a per-user custom root instead of Program Files.
+# Look up registered locations and the folder containing the registered GUI executable.
 $UninstallKeys = @(
     "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
     "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*",
     "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*"
 )
 $RegisteredKiCad = @(Get-ItemProperty -Path $UninstallKeys -ErrorAction SilentlyContinue |
-    Where-Object { $_.DisplayName -match "^KiCad(\s|$)" })
+    Where-Object { $_.DisplayName -match '^KiCad(\s|$)' })
+
 foreach ($installation in $RegisteredKiCad) {
     $installRoot = [string]$installation.InstallLocation
     if (-not [string]::IsNullOrWhiteSpace($installRoot)) {
@@ -48,144 +49,45 @@ foreach ($installation in $RegisteredKiCad) {
 
     $displayIcon = [string]$installation.DisplayIcon
     if (-not [string]::IsNullOrWhiteSpace($displayIcon)) {
-        $iconPath = ($displayIcon -replace ',\d+
-
-$kicadCli = $null
-$kicadVersion = ""
-foreach ($candidate in $KiCadCandidates) {
-    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
-    try {
-        $versionOutput = (& $candidate version 2>&1 | Out-String).Trim()
-        if ($LASTEXITCODE -eq 0 -and $versionOutput -match '(?<!\d)10\.\d+(?:\.\d+)?') {
-            $kicadCli = (Resolve-Path -LiteralPath $candidate).Path
-            $kicadVersion = $Matches[0]
-            break
+        $commaIndex = $displayIcon.LastIndexOf(',')
+        if ($commaIndex -gt 0) {
+            $iconIndexText = $displayIcon.Substring($commaIndex + 1)
+            if ($iconIndexText -match '^\d+$') {
+                $displayIcon = $displayIcon.Substring(0, $commaIndex)
+            }
         }
-    } catch {
-        Write-Warning "Could not execute $candidate : $($_.Exception.Message)"
-    }
-}
-
-if (-not $kicadCli) {
-    if ($RegisteredKiCad.Count -gt 0) {
-        Write-Warning "A KiCad installation is registered, but kicad-cli.exe was not found beside its registered install location or DisplayIcon."
-        foreach ($installation in $RegisteredKiCad) {
-            Write-Host ("Registered KiCad: {0} version {1}; InstallLocation: {2}; DisplayIcon: {3}" -f $installation.DisplayName, $installation.DisplayVersion, $installation.InstallLocation, $installation.DisplayIcon) -ForegroundColor Yellow
-        }
-        Write-Host "No KiCad installer was opened. Check the registered bin folder for kicad-cli.exe before changing the installation." -ForegroundColor Yellow
-    } else {
-        Write-Warning "KiCad 10 CLI was not found in standard paths, the registry, or PATH. Open the official Windows download page if KiCad 10 is not installed."
-        Start-Process $KiCadDownloadPage
-    }
-    exit 2
-}
-
-Write-Host "KiCad CLI: $kicadVersion ($kicadCli)" -ForegroundColor Green
-
-# Prefer an ngspice executable beside the detected KiCad CLI, in known install roots, or on PATH.
-$NgspiceCandidates = @()
-if ($kicadCli) {
-    $NgspiceCandidates += Join-Path (Split-Path -Parent $kicadCli) "ngspice.exe"
-}
-foreach ($root in $ProgramRoots) {
-    $NgspiceCandidates += Join-Path $root "KiCad\10.0\bin\ngspice.exe"
-    $NgspiceCandidates += Join-Path $root "ngspice\bin\ngspice.exe"
-}
-$NgspiceCandidates += Join-Path $env:SystemDrive "Spice64\bin\ngspice.exe"
-$NgspiceCandidates += Join-Path $NgspiceHome "Spice64\bin\ngspice.exe"
-$NgspiceCandidates += Join-Path $NgspiceHome "bin\ngspice.exe"
-$NgspiceCandidates += Join-Path $NgspiceHome "ngspice.exe"
-$PathNgspice = Get-Command "ngspice.exe" -ErrorAction SilentlyContinue
-if ($PathNgspice) { $NgspiceCandidates += $PathNgspice.Source }
-$NgspiceCandidates = $NgspiceCandidates | Select-Object -Unique
-
-$ngspiceExe = $null
-foreach ($candidate in $NgspiceCandidates) {
-    if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-        $ngspiceExe = (Resolve-Path -LiteralPath $candidate).Path
-        break
-    }
-}
-
-if (-not $ngspiceExe) {
-    Write-Host "Standalone ngspice was not found. Downloading the stable ngspice 47 Windows 64-bit build..." -ForegroundColor Yellow
-    $venvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
-    if (-not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {
-        throw "The project .venv Python was not found at $venvPython. Create the existing PCB Sentinel .venv and rerun this script."
-    }
-
-    New-Item -ItemType Directory -Path $LocalTools -Force | Out-Null
-    $archive = Join-Path $env:TEMP "ngspice-47_64.7z"
-    Invoke-WebRequest -Uri $NgspiceArchiveUrl -OutFile $archive -UseBasicParsing
-    $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actualHash -ne $NgspiceSha256) {
-        Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
-        throw "ngspice archive SHA-256 mismatch. Expected $NgspiceSha256; received $actualHash. Archive was not extracted."
-    }
-
-    # py7zr is installed into the existing project .venv solely to unpack the verified 7z archive.
-    & $venvPython -m pip install --disable-pip-version-check py7zr
-    if ($LASTEXITCODE -ne 0) { throw "Could not install the 7z extraction helper into the project .venv." }
-    New-Item -ItemType Directory -Path $NgspiceHome -Force | Out-Null
-    $extractCode = 'import sys, py7zr; z=py7zr.SevenZipFile(sys.argv[1], "r"); z.extractall(path=sys.argv[2]); z.close()'
-    & $venvPython -c $extractCode $archive $NgspiceHome
-    if ($LASTEXITCODE -ne 0) { throw "Could not extract the verified ngspice 47 archive." }
-    Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
-
-    $found = Get-ChildItem -LiteralPath $NgspiceHome -Filter "ngspice.exe" -File -Recurse | Select-Object -First 1
-    if (-not $found) { throw "ngspice.exe was not present after extracting the verified archive." }
-    $ngspiceExe = $found.FullName
-}
-
-$ngspiceVersionOutput = (& $ngspiceExe --version 2>&1 | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or $ngspiceVersionOutput -notmatch '(?i)ngspice[- ]?47') {
-    throw "The discovered ngspice executable did not report ngspice 47. Output: $ngspiceVersionOutput"
-}
-
-# Persist only user-scoped executable overrides; this requires no administrator rights.
-[Environment]::SetEnvironmentVariable("PCB_SENTINEL_KICAD_CLI", $kicadCli, "User")
-[Environment]::SetEnvironmentVariable("PCB_SENTINEL_NGSPICE", $ngspiceExe, "User")
-$env:PCB_SENTINEL_KICAD_CLI = $kicadCli
-$env:PCB_SENTINEL_NGSPICE = $ngspiceExe
-
-Write-Host "ngspice: $ngspiceExe" -ForegroundColor Green
-Write-Host ($ngspiceVersionOutput -split [Environment]::NewLine | Where-Object { $_ -match '(?i)ngspice[- ]?47' } | Select-Object -First 1)
-
-$sentinel = Join-Path $RepoRoot ".venv\Scripts\pcb-sentinel.exe"
-if (Test-Path -LiteralPath $sentinel -PathType Leaf) {
-    Write-Host ""
-    Write-Host "Running pcb-sentinel doctor..." -ForegroundColor Cyan
-    & $sentinel doctor
-    if ($LASTEXITCODE -ne 0) { throw "pcb-sentinel doctor returned exit code $LASTEXITCODE." }
-} else {
-    Write-Warning "pcb-sentinel.exe was not found in .venv\Scripts; install the project with .venv\Scripts\python.exe -m pip install -e .[dev] and rerun doctor."
-}
-
-Write-Host ""
-Write-Host "Tool paths were saved for your Windows user." -ForegroundColor Green
-Write-Host "Restart the currently running PCB Sentinel server so it receives the updated environment."
-Write-Host 'Then open the dashboard Toolchain panel and click Run self-test.'
-, '').Trim('"')
+        $iconPath = $displayIcon.Trim('"')
         if (Test-Path -LiteralPath $iconPath -PathType Leaf) {
             $iconDirectory = Split-Path -Parent $iconPath
             $KiCadCandidates += Join-Path $iconDirectory "kicad-cli.exe"
         }
     }
 }
+
 $PathKiCad = Get-Command "kicad-cli.exe" -ErrorAction SilentlyContinue
 if ($PathKiCad) { $KiCadCandidates += $PathKiCad.Source }
 $KiCadCandidates = $KiCadCandidates | Where-Object { $_ } | Select-Object -Unique
 
+$minimumKiCadVersion = [version]"10.0.0"
+$maximumKiCadVersion = [version]"10.0.9"
 $kicadCli = $null
 $kicadVersion = ""
+
 foreach ($candidate in $KiCadCandidates) {
     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
     try {
         $versionOutput = (& $candidate version 2>&1 | Out-String).Trim()
-        if ($LASTEXITCODE -eq 0 -and $versionOutput -match '(?<!\d)10\.\d+(?:\.\d+)?') {
-            $kicadCli = (Resolve-Path -LiteralPath $candidate).Path
-            $kicadVersion = $Matches[0]
-            break
+        $versionMatch = [regex]::Match($versionOutput, '(?<!\d)10\.0\.\d+(?![\d.])')
+        if ($LASTEXITCODE -eq 0 -and $versionMatch.Success) {
+            $candidateVersion = [version]$versionMatch.Value
+            if ($candidateVersion -ge $minimumKiCadVersion -and $candidateVersion -le $maximumKiCadVersion) {
+                $kicadCli = (Resolve-Path -LiteralPath $candidate).Path
+                $kicadVersion = $candidateVersion.ToString()
+                break
+            }
+            Write-Warning "Rejected unsupported KiCad CLI version $candidateVersion at $candidate. Supported range: 10.0.0 through 10.0.9."
+        } elseif ($LASTEXITCODE -eq 0) {
+            Write-Warning "Could not read a supported KiCad 10.0.x version from $candidate. Supported range: 10.0.0 through 10.0.9."
         }
     } catch {
         Write-Warning "Could not execute $candidate : $($_.Exception.Message)"
@@ -193,16 +95,24 @@ foreach ($candidate in $KiCadCandidates) {
 }
 
 if (-not $kicadCli) {
-    Write-Warning "KiCad 10 CLI was not found. Open the official Windows download page and install KiCad 10.0.9."
+    Write-Warning "PCB Sentinel requires the KiCad 10 CLI, version 10.0.0 through 10.0.9. KiCad is mandatory for Windows native verification."
+    if ($RegisteredKiCad.Count -gt 0) {
+        foreach ($installation in $RegisteredKiCad) {
+            Write-Host ("Registered KiCad: {0} version {1}; InstallLocation: {2}; DisplayIcon: {3}" -f $installation.DisplayName, $installation.DisplayVersion, $installation.InstallLocation, $installation.DisplayIcon) -ForegroundColor Yellow
+        }
+    }
+    Write-Host "Open the official KiCad Windows page and install a supported KiCad 10.0.x release. The installer will not be run automatically." -ForegroundColor Yellow
     Start-Process $KiCadDownloadPage
-    Write-Host "After installing KiCad 10, run this script again." -ForegroundColor Yellow
     exit 2
 }
 
 Write-Host "KiCad CLI: $kicadVersion ($kicadCli)" -ForegroundColor Green
 
-# Prefer an ngspice executable already present beside KiCad or on PATH.
+# Prefer an ngspice executable beside the detected KiCad CLI, in known roots, or on PATH.
 $NgspiceCandidates = @()
+if ($kicadCli) {
+    $NgspiceCandidates += Join-Path (Split-Path -Parent $kicadCli) "ngspice.exe"
+}
 foreach ($root in $ProgramRoots) {
     $NgspiceCandidates += Join-Path $root "KiCad\10.0\bin\ngspice.exe"
     $NgspiceCandidates += Join-Path $root "ngspice\bin\ngspice.exe"
