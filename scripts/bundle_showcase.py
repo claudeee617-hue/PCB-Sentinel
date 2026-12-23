@@ -32,6 +32,7 @@ def main(out: str) -> None:
         script("window.ASSETS=" + json.dumps(images) + ";"),
         script((SITE / "data.js").read_text()),
         script(app),
+        script((SITE / "fx.js").read_text()),
         script((SITE / "scene.js").read_text()),
     ])
     start = html.index('<script src="data.js">')

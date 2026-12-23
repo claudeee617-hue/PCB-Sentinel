@@ -14,6 +14,7 @@
   <a class="logo" href="#top">PCB <b>Sentinel</b></a>
   <nav><a href="#three">3D</a><a href="#run">The run</a><a href="#caught">Findings</a><a href="#checks">Checks</a><a href="#layers">Layers</a><a href="#app">App</a><a href="#try">Try it</a></nav>
   <button id="motion" type="button" aria-pressed="true">Motion on</button>
+  <i id="progress" aria-hidden="true"></i>
 </header>
 <main id="main">
 <section class="hero" id="top">
@@ -96,10 +97,18 @@ docker run --rm -p 127.0.0.1:8000:8000 pcb-sentinel</code></pre>
   </div>
   <img src="img/board-iso.webp" alt="3D render of the sample board made with KiCad" loading="lazy">
 </section>
+<section id="warp">
+  <div>
+    <h2>Find it before the fab does.</h2>
+    <p>A mistake caught here costs a few minutes. Hold the button to jump.</p>
+    <div class="row center"><button class="btn main" id="boost" type="button">Hold to warp</button><a class="btn" href="#top">Back to top</a></div>
+  </div>
+</section>
 </main>
 <footer>Made by Aniket Raj</footer>
 <script src="data.js"></script>
 <script src="app.js"></script>
+<script src="fx.js"></script>
 <script src="scene.js" defer></script>
 </body>
 </html>

@@ -112,6 +112,8 @@ mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3
     }
   }
   // Fault markers from the recorded run. Only these (and the LED) are bright enough to bloom.
+  const parts = board.children.slice(1).map((m, i) => ({ m, y: m.position.y, lag: (i % 11) / 30 }));
+  let landed = 0;
   const rings = [];
   const red = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 0.5, 0.7) }), amber = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.8, 0.2) });
   const seen = new Set();
@@ -193,6 +195,15 @@ mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3
     if (!visible) return;
     const still = document.documentElement.classList.contains("still");
     controls.autoRotate = !still;
+    // Parts drop onto the board as the section scrolls into view. The page scroll is left alone.
+    const r = box.getBoundingClientRect();
+    const want = still ? 1 : Math.min(1, Math.max(0, (innerHeight - r.top) / (innerHeight * 0.85)));
+    landed += (want - landed) * 0.08;
+    for (const q of parts) {
+      const k = Math.min(1, Math.max(0, (landed - q.lag) / 0.65));
+      q.m.position.y = q.y + (1 - k) ** 3 * 26;
+    }
+    board.rotation.y = (1 - landed) * -1.1;
     rings.forEach((m, i) => m.scale.setScalar(still ? 1 : 1 + 0.12 * Math.sin(t / 350 + i)));
     controls.update(); composer.render();
   });
