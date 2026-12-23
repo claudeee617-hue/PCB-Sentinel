@@ -12,7 +12,7 @@ from ..parsers import ProjectContext, load_project
 from ..parsers.models3d import model_world_bbox
 from ..tools import detect_toolchain
 from .checks import REGISTRY, CheckContext
-from .profiles import PROFILES, MANUFACTURER_PROFILES, DEFAULT_MANUFACTURER
+from .profiles import PROFILES, MANUFACTURER_PROFILES, DEFAULT_MANUFACTURER, apply_project_rules
 
 STAGES = [
     ("toolchain", "Toolchain detection and project parsing",
@@ -252,6 +252,10 @@ def run_job(job: Job, project_dir: Path, source_dir: Path, manifest: list[dict],
         emit({"type": "stage", "stage": st.to_dict()})
         ctx = load_project(source_dir, manifest, candidate, project_id=job.project_id)
         job.input_hashes = {m["path"]: m["sha256"] for m in manifest}
+        # The board's own design rules win when they are tighter than the fab profile.
+        manufacturer = apply_project_rules(manufacturer, ctx.pro_data)
+        if manufacturer.get("project_rules"):
+            job.options["project_rules_applied"] = manufacturer["project_rules"]
         selected = select_checks(profile, options)
         cache: dict = {}
         # plan units for progress

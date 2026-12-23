@@ -55,6 +55,11 @@ def seg_seg_dist(a, b, c, d) -> float:
     )
 
 
+# Geometric tolerance for limit comparisons, in mm. KiCad stores coordinates with
+# several decimals, so a 0.200 mm rule and 0.1999 mm measured gap are the same value.
+MM_TOL = 0.001
+
+
 def point_in_poly(x: float, y: float, poly: list[tuple[float, float]]) -> bool:
     inside = False
     n = len(poly)
@@ -178,6 +183,8 @@ def item_bbox(it: dict) -> tuple[float, float, float, float]:
         hw = it["hw"]
         return (min(it["x1"], it["x2"]) - hw, min(it["y1"], it["y2"]) - hw,
                 max(it["x1"], it["x2"]) + hw, max(it["y1"], it["y2"]) + hw)
+    if k == "poly":
+        return poly_bbox(it["pts"])
     if k == "rect":
         if _item_rot(it):
             xs = [p[0] for p in rect_corners(it)]
@@ -189,6 +196,8 @@ def item_bbox(it: dict) -> tuple[float, float, float, float]:
 
 def item_corners(it: dict) -> list[tuple[float, float]]:
     """Corners of an item (a circle is returned as its bounding square)."""
+    if it["kind"] == "poly":
+        return list(it["pts"])
     if it["kind"] == "rect":
         return rect_corners(it)
     if it["kind"] == "circle":
@@ -196,6 +205,43 @@ def item_corners(it: dict) -> list[tuple[float, float]]:
         return [(it["cx"] - r, it["cy"] - r), (it["cx"] + r, it["cy"] - r),
                 (it["cx"] + r, it["cy"] + r), (it["cx"] - r, it["cy"] + r)]
     return [(it["x1"], it["y1"]), (it["x2"], it["y2"])]
+
+
+def item_outline_points(it: dict) -> list[tuple[float, float]]:
+    """Points on the real copper boundary of an item (rounded corners included).
+
+    A roundrect pad with a large corner radius has no copper at its bounding-box
+    corners, so those corners must not be used for overlap tests.
+    """
+    k = it["kind"]
+    if k == "poly":
+        return list(it["pts"])
+    if k == "circle":
+        cx, cy, r = it["cx"], it["cy"], it["r"]
+        if r <= 0:
+            return [(cx, cy)]
+        pts = []
+        for i in range(8):
+            th = math.radians(45.0 * i)
+            pts.append((cx + r * math.cos(th), cy + r * math.sin(th)))
+        return pts
+    if k == "seg":
+        return [(it["x1"], it["y1"]), (it["x2"], it["y2"])]
+    w, h = it["w"], it["h"]
+    rr = min(max(it.get("rr", 0.0) or 0.0, 0.0), min(w, h) / 2.0)
+    if rr <= 1e-9:
+        return rect_corners(it)
+    rot = _item_rot(it)
+    hx, hy = w / 2.0 - rr, h / 2.0 - rr
+    out: list[tuple[float, float]] = []
+    corners = ((hx, -hy, -90.0), (hx, hy, 0.0), (-hx, hy, 90.0), (-hx, -hy, 180.0))
+    for lx, ly, a0 in corners:
+        for i in range(4):
+            th = math.radians(a0 + 22.5 * i)
+            px, py = lx + rr * math.cos(th), ly + rr * math.sin(th)
+            dx, dy = _rot_xy(px, py, rot) if rot else (px, py)
+            out.append((it["cx"] + dx, it["cy"] + dy))
+    return out
 
 
 def _rect_edges(it):
@@ -253,9 +299,43 @@ def _core_poly(it: dict) -> list[tuple[float, float]]:
     return rect_corners(it, inset=it.get("rr", 0.0) or 0.0)
 
 
+def _item_poly(it: dict, inset_rr: bool = True) -> list[tuple[float, float]]:
+    """Outline of any non-circle item as a polygon (roundrect corners become the core)."""
+    k = it["kind"]
+    if k == "poly":
+        return list(it["pts"])
+    if k == "rect":
+        return _core_poly(it) if inset_rr else rect_corners(it)
+    if k == "seg":
+        hw = it["hw"]
+        x1, y1, x2, y2 = it["x1"], it["y1"], it["x2"], it["y2"]
+        dx, dy = x2 - x1, y2 - y1
+        ln = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / ln * hw, dx / ln * hw
+        return [(x1 + nx, y1 + ny), (x2 + nx, y2 + ny), (x2 - nx, y2 - ny), (x1 - nx, y1 - ny)]
+    r = it["r"]
+    return [(it["cx"] - r, it["cy"] - r), (it["cx"] + r, it["cy"] - r),
+            (it["cx"] + r, it["cy"] + r), (it["cx"] - r, it["cy"] + r)]
+
+
 def item_distance(a: dict, b: dict) -> float:
     """Edge-to-edge gap between two copper items. Negative means overlap."""
     ka, kb = a["kind"], b["kind"]
+    if ka == "poly" or kb == "poly":
+        other = b if ka == "poly" else a
+        poly = a["pts"] if ka == "poly" else b["pts"]
+        if other["kind"] == "poly":
+            return poly_poly_dist(poly, other["pts"])
+        if other["kind"] == "circle":
+            return point_poly_dist(other["cx"], other["cy"], poly) - other["r"]
+        if other["kind"] == "seg":
+            if point_in_poly(other["x1"], other["y1"], poly) or point_in_poly(other["x2"], other["y2"], poly):
+                return -other["hw"]
+            d = min(seg_seg_dist((other["x1"], other["y1"]), (other["x2"], other["y2"]), e[0], e[1])
+                    for e in _poly_edges(poly))
+            return d - other["hw"]
+        rr = other.get("rr", 0.0) or 0.0
+        return poly_poly_dist(poly, _core_poly(other)) - rr
     if ka == "rect" and kb != "rect":
         a, b = b, a
         ka, kb = kb, ka
@@ -301,6 +381,42 @@ def item_distance(a: dict, b: dict) -> float:
     raise ValueError((ka, kb))
 
 
+def chamfered_pad_item(cx: float, cy: float, w: float, h: float, rot: float = 0.0,
+                       chamfer: list[str] | None = None, size: float = 0.0) -> dict:
+    """Pad copper of a rect/roundrect pad with chamfered corners.
+
+    KiCad cuts a chamfer (``chamfer_ratio`` x the shorter side) off the named
+    corners, so those corners hold no copper and must not be treated as a sharp
+    rectangle.
+    """
+    corners = set(chamfer or ())
+    c = max(0.0, min(size, min(w, h) / 2.0))
+    hx, hy = w / 2.0, h / 2.0
+    rot = float(rot or 0.0) % 360.0
+    local: list[tuple[float, float]] = []
+    if "top_left" in corners and c > 0:
+        local += [(-hx, -hy + c), (-hx + c, -hy)]
+    else:
+        local.append((-hx, -hy))
+    if "top_right" in corners and c > 0:
+        local += [(hx - c, -hy), (hx, -hy + c)]
+    else:
+        local.append((hx, -hy))
+    if "bottom_right" in corners and c > 0:
+        local += [(hx, hy - c), (hx - c, hy)]
+    else:
+        local.append((hx, hy))
+    if "bottom_left" in corners and c > 0:
+        local += [(-hx + c, hy), (-hx, hy - c)]
+    else:
+        local.append((-hx, hy))
+    pts = []
+    for lx, ly in local:
+        dx, dy = _rot_xy(lx, ly, rot) if rot else (lx, ly)
+        pts.append((cx + dx, cy + dy))
+    return {"kind": "poly", "pts": pts, "cx": cx, "cy": cy}
+
+
 def rect_pad_item(cx: float, cy: float, w: float, h: float, rot: float = 0.0, rratio: float = 0.0) -> dict:
     # KiCad roundrect: corner radius = ratio * smaller pad side, capped at half the side.
     rr = min(max(rratio, 0.0) * min(w, h), min(w, h) / 2.0) if rratio > 0 else 0.0
@@ -317,7 +433,10 @@ def oval_pad_item(cx: float, cy: float, w: float, h: float, rot: float = 0.0) ->
 
 
 def pad_copper_item(p) -> dict:
-    """Copper shape of a parsed pad (circle, stadium oval, rect or roundrect)."""
+    """Copper shape of a parsed pad (circle, stadium oval, rect, roundrect or polygon)."""
+    if getattr(p, "chamfer", None) and getattr(p, "chamfer_ratio", 0.0) > 0:
+        return chamfered_pad_item(p.x, p.y, p.w, p.h, p.rot, p.chamfer,
+                                  p.chamfer_ratio * min(p.w, p.h))
     if p.shape == "circle" or (p.shape == "oval" and abs(p.w - p.h) < 1e-6):
         return {"kind": "circle", "cx": p.x, "cy": p.y, "r": p.w / 2.0}
     if p.shape == "oval":

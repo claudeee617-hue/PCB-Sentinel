@@ -16,7 +16,8 @@ import math
 
 from ...ir import FAIL, PASS, WARNING, NOT_APPLICABLE, ERROR, SilkText
 from ...models import Finding
-from ..geometry import SpatialIndex, item_bbox, item_corners, item_distance, pad_copper_item, rect_pad_item, point_in_poly, poly_bbox
+from ..geometry import (MM_TOL, SpatialIndex, item_bbox, item_outline_points, item_distance, pad_copper_item,
+                        rect_pad_item, point_in_poly, poly_bbox)
 from .base import Check, aggregate_state, finding, register
 
 MAX_FINDINGS = 100
@@ -107,9 +108,8 @@ def _openings(ctx, side: str, mask_only_pads: bool = True) -> list[dict]:
 
 
 def _opening_points(it: dict) -> list[tuple[float, float]]:
-    if it["kind"] == "circle":
-        return [(it["cx"], it["cy"])]
-    return [(it["cx"], it["cy"])] + item_corners(it)
+    """Points inside the mask opening: its centre plus points on its real outline."""
+    return [(it["cx"], it["cy"])] + item_outline_points(it)
 
 
 @register
@@ -136,7 +136,7 @@ class SilkWidthCheck(Check):
             if it.width <= 0:
                 unknown += 1
                 continue
-            if it.width < req - 1e-6:
+            if it.width < req - MM_TOL:
                 total += 1
                 if len(findings) >= MAX_FINDINGS:
                     continue
@@ -159,7 +159,7 @@ class SilkWidthCheck(Check):
                 unknown += 1
                 continue
             texts_checked += 1
-            if t.width < req - 1e-6:
+            if t.width < req - MM_TOL:
                 total += 1
                 if len(findings) >= MAX_FINDINGS:
                     continue
@@ -235,7 +235,7 @@ class SilkOverPadCheck(Check):
                     for ti in idx.query((sb[0] - keep_off, sb[1] - keep_off, sb[2] + keep_off, sb[3] + keep_off)):
                         t = targets[ti]
                         gap = item_distance(seg, t["item"]) - t["margin"]
-                        if gap > 1e-9 and gap >= keep_off - 1e-6:
+                        if gap > 1e-9 and gap >= keep_off - MM_TOL:
                             continue
                         key = ("g", si, ti)
                         if key in seen:
@@ -274,7 +274,7 @@ class SilkOverPadCheck(Check):
                     for ti in idx.query((sb[0] - keep_off, sb[1] - keep_off, sb[2] + keep_off, sb[3] + keep_off)):
                         tgt = targets[ti]
                         gap = item_distance(cbox, tgt["item"]) - tgt["margin"]
-                        if gap > 1e-9 and gap >= keep_off - 1e-6:
+                        if gap > 1e-9 and gap >= keep_off - MM_TOL:
                             continue
                         if ti not in best or gap < best[ti][0]:
                             tx, ty = _item_center(tgt["item"])
@@ -352,7 +352,7 @@ class MaskSliverCheck(Check):
                     if oa["net"] and oa["net"] == ob["net"]:
                         continue  # same net: merged opening is harmless
                     web = item_distance(oa["item"], ob["item"]) - oa["margin"] - ob["margin"]
-                    if web >= req - 1e-6:
+                    if web >= req - MM_TOL:
                         continue
                     key = tuple(sorted([oa["label"], ob["label"]]))
                     rec = pairs.setdefault(key, {"web": web, "sides": [], "oa": oa, "ob": ob})
@@ -365,12 +365,12 @@ class MaskSliverCheck(Check):
             oa, ob = rec["oa"], rec["ob"]
             la, lb = oa["label"], ob["label"]
             web = rec["web"]
-            merged = web < -1e-6
-            touching = abs(web) <= 1e-6
+            merged = web < -MM_TOL
+            touching = abs(web) <= MM_TOL
             sides = "/".join(sorted(set(rec["sides"])))
             copper_gap = item_distance(oa["item"], ob["item"])
             action = ""
-            if oa["kind"] == "pad" and ob["kind"] == "pad" and (oa["margin"] > 0 or ob["margin"] > 0) and copper_gap >= req - 1e-6:
+            if oa["kind"] == "pad" and ob["kind"] == "pad" and (oa["margin"] > 0 or ob["margin"] > 0) and copper_gap >= req - MM_TOL:
                 action = f"fix_mask_margin:{la},{lb}"
             if merged:
                 title = f"Solder-mask openings of {la} and {lb} overlap (no mask dam, web {web:.3f} mm)"
@@ -483,7 +483,7 @@ class MaskBridgeCheck(Check):
                         gap = item_distance(op["item"], c["item"]) - m
                         wx = (c["item"]["x1"] + c["item"]["x2"]) / 2.0
                         wy = (c["item"]["y1"] + c["item"]["y2"]) / 2.0
-                    if gap >= req - 1e-6:
+                    if gap >= req - MM_TOL:
                         continue
                     key = (side, op["label"], c["net"], c["what"], c["line"], round(wx, 1), round(wy, 1))
                     if key in seen:
@@ -492,7 +492,7 @@ class MaskBridgeCheck(Check):
                     total += 1
                     if len(findings) >= MAX_FINDINGS:
                         continue
-                    bridge = gap <= 1e-6
+                    bridge = gap <= MM_TOL
                     title = (f"Mask opening of {op['label']} exposes copper on net {c['net']} ({c['what']}, {cu})"
                              if bridge else
                              f"Mask web {gap:.3f} mm below {req:.3f} mm between opening of {op['label']} and net {c['net']} copper ({c['what']}, {cu})")

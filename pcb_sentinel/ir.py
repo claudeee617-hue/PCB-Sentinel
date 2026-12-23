@@ -114,6 +114,8 @@ class Pad:
     line: int | None = None
     mask_margin: float | None = None  # per-pad solder_mask_margin (mm), None if not stated
     rratio: float = 0.0  # roundrect corner ratio; radius = rratio * min(w, h)
+    chamfer_ratio: float = 0.0  # chamfered corner size = chamfer_ratio * min(w, h)
+    chamfer: list[str] = field(default_factory=list)  # top_left, top_right, bottom_left, bottom_right
 
     def is_copper(self) -> bool:
         return self.ptype != "np_thru_hole"

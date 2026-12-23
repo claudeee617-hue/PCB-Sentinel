@@ -5,7 +5,8 @@ import math
 from dataclasses import dataclass, field
 
 from ..ir import Board, Pad, Track, Via
-from .geometry import item_distance, point_in_poly, point_seg_dist, point_touches_poly, poly_bbox, rect_pad_item
+from .geometry import (item_distance, pad_copper_item, point_in_poly, point_seg_dist, point_touches_poly,
+                       poly_bbox, rect_pad_item)
 
 
 class _UF:
@@ -131,24 +132,35 @@ class RouteGraph:
                             # still one connection.
                             if point_seg_dist(ep[0], ep[1], a[0], a[1], b[0], b[1]) <= 0.01 + (ti.width + tj.width) / 2:
                                 uf.union(("T", i, ei), ("T", j, k))
-            # track-pad: endpoint inside pad shape (approx radius + half width)
+            # track-pad: real copper overlap, not just an endpoint near the pad.
+            # A track that passes straight over a pad is connected in KiCad even
+            # when both of its endpoints are far from the pad centre.
             for i, t in enumerate(ng.tracks):
+                segs = []
+                for j in range(len(t.pts) - 1):
+                    a, b = t.pts[j], t.pts[j + 1]
+                    segs.append((j, {"kind": "seg", "x1": a[0], "y1": a[1], "x2": b[0], "y2": b[1],
+                                     "hw": max(t.width, 0.0) / 2.0}))
                 for pi, p in enumerate(ng.pads):
                     if t.layer not in pad_layers(p):
                         continue
-                    r = max(p.w, p.h) / 2 + t.width / 2 + 0.02
-                    for ei, ep in ((0, t.pts[0]), (len(t.pts) - 1, t.pts[-1])):
-                        if math.hypot(ep[0] - p.x, ep[1] - p.y) <= r:
-                            uf.union(("T", i, ei), ("P", pi))
-            # track-via: endpoint within via radius + half width
+                    pad_item = pad_copper_item(p)
+                    for j, seg in segs:
+                        if item_distance(seg, pad_item) <= 0.02:
+                            uf.union(("T", i, j), ("P", pi))
+            # track-via: real copper overlap along the whole track
             for i, t in enumerate(ng.tracks):
                 for vi, v in enumerate(ng.vias):
                     if t.layer not in via_layers(v):
                         continue
-                    r = v.size / 2 + t.width / 2 + 0.02
-                    for ei, ep in ((0, t.pts[0]), (len(t.pts) - 1, t.pts[-1])):
-                        if math.hypot(ep[0] - v.x, ep[1] - v.y) <= r:
-                            uf.union(("T", i, ei), ("V", vi))
+                    via_item = {"kind": "circle", "cx": v.x, "cy": v.y, "r": v.size / 2.0}
+                    for j in range(len(t.pts) - 1):
+                        a, b = t.pts[j], t.pts[j + 1]
+                        seg = {"kind": "seg", "x1": a[0], "y1": a[1], "x2": b[0], "y2": b[1],
+                               "hw": max(t.width, 0.0) / 2.0}
+                        if item_distance(seg, via_item) <= 0.02:
+                            uf.union(("T", i, j), ("V", vi))
+                            break
             # pad-pad: overlapping copper pads with one number (for example a
             # thermal pad built from several pads) are one connection in KiCad.
             for pi, pa in enumerate(ng.pads):
@@ -201,6 +213,28 @@ class RouteGraph:
                                 continue
                             if point_touches_poly(v.x, v.y, r, poly):
                                 uf.union(znode, ("V", vidx))
+
+            # zone-zone: two filled polygons of this net that overlap on one layer are
+            # the same copper. KiCad often keeps a small extra zone on a connector pad
+            # inside a big pour; without this union the pad looked like a lone island.
+            zpoly = [(zi, layer, pi, poly, poly_bbox(poly))
+                     for zi, z in enumerate(zones) for layer, polys in z.filled.items()
+                     for pi, poly in enumerate(polys) if len(poly) >= 3]
+            for a in range(len(zpoly)):
+                za, la, pa, polya, ba = zpoly[a]
+                for b in range(a + 1, len(zpoly)):
+                    zb, lb, pb, polyb, bb = zpoly[b]
+                    if la != lb:
+                        continue
+                    if ba[0] > bb[2] + 0.02 or bb[0] > ba[2] + 0.02 or ba[1] > bb[3] + 0.02 or bb[1] > ba[3] + 0.02:
+                        continue
+                    small, large = (polya, polyb) if len(polya) <= len(polyb) else (polyb, polya)
+                    touch = any(point_in_poly(x, y, large) for x, y in small)
+                    if not touch:
+                        step = max(1, len(small) // 200)
+                        touch = any(point_in_poly(x, y, large) for x, y in small[::step])
+                    if touch:
+                        uf.union(("Z", za, la, pa), ("Z", zb, lb, pb))
 
             # collect components
             comps: dict = {}

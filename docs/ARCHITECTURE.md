@@ -87,3 +87,10 @@ history, Reports, plus feature views added on feature branches.
 - Add an adapter state (implemented/planned/not supported) in `engine/adapters.py` with
   required inputs and blocking reasons.
 - Add manufacturer profiles with source URLs, verification date and per-limit basis.
+
+## Limits
+
+Checks use the selected manufacturer profile. When the KiCad project file declares
+its own design rules (`board.design_settings.rules`) and a rule is tighter than the
+profile, that rule is used instead and recorded in the report under
+`options.project_rules_applied` with its source. A declared `0` is KiCad's "no limit".

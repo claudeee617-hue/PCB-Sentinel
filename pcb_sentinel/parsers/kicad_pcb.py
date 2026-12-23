@@ -295,11 +295,18 @@ def parse_pcb(path: Path) -> Board:
                     dx, dy = _rot(px, py, fp.rot)
                     pad.x = fp.x + dx
                     pad.y = fp.y + dy
-                    # Pad angles are relative to the footprint in KiCad files.
-                    pad.rot = (pang + fp.rot) % 360.0
+                    # KiCad writes the pad angle in board coordinates (it already includes
+                    # the footprint rotation), so it must not be added again.
+                    pad.rot = pang % 360.0
                     rratio = find(sub, "roundrect_rratio")
                     if rratio and len(rratio) > 1 and isinstance(rratio[1], str) and _is_num(rratio[1]):
                         pad.rratio = fnum(rratio[1])
+                    cratio = find(sub, "chamfer_ratio")
+                    if cratio and len(cratio) > 1 and isinstance(cratio[1], str) and _is_num(cratio[1]):
+                        pad.chamfer_ratio = fnum(cratio[1])
+                    chamfer = find(sub, "chamfer")
+                    if chamfer:
+                        pad.chamfer = [str(c).lower() for c in chamfer[1:] if isinstance(c, str)]
                     size = find(sub, "size")
                     if size:
                         pad.w = fnum(size[1])

@@ -75,9 +75,13 @@ def _load_netclasses(pro_data: dict) -> tuple[dict[str, NetClass], list[dict]]:
 def _assign_netclass(net_name: str, classes: dict[str, NetClass], patterns: list[dict], assignments: dict) -> NetClass:
     default = classes.get("Default") or next(iter(classes.values()))
     if net_name in assignments:
-        cls = classes.get(assignments[net_name])
-        if cls:
-            return cls
+        assigned = assignments[net_name]
+        # KiCad 8/9 store a list of class names per net; older files store one name.
+        names = assigned if isinstance(assigned, (list, tuple)) else [assigned]
+        for cname in names:
+            cls = classes.get(str(cname))
+            if cls:
+                return cls
     for p in patterns:
         pat = str(p.get("pattern", ""))
         cls_name = str(p.get("netclass", "Default"))

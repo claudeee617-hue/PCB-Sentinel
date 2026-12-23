@@ -96,7 +96,7 @@ def test_track_ends_with_overlapping_copper_are_connected():
 
 # ---------------- rotated pads ----------------
 
-def test_pad_rotation_includes_footprint_rotation(tmp_path):
+def test_pad_rotation_is_the_board_angle_from_the_file(tmp_path):
     pcb = tmp_path / "rot.kicad_pcb"
     pcb.write_text(
         '(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal))\n'
@@ -107,8 +107,47 @@ def test_pad_rotation_includes_footprint_rotation(tmp_path):
         ')\n',
         encoding="utf-8",
     )
+    # KiCad stores the pad angle in board coordinates, so the footprint angle
+    # (-148.8) is already included in 211.2. Adding it again would turn a 2.7 x 1.15
+    # rectangular pad by 90 degrees and put copper where the board has none.
     pad = parse_pcb(pcb).footprints[0].pads[0]
-    assert math.isclose(pad.rot % 360.0, 62.4, abs_tol=1e-6)
+    assert math.isclose(pad.rot % 360.0, 211.2, abs_tol=1e-6)
+    from pcb_sentinel.engine.geometry import pad_copper_item
+    item = pad_copper_item(pad)
+    assert math.isclose(item["w"], 1.3, abs_tol=1e-6) and math.isclose(item["h"], 3.3, abs_tol=1e-6)
+    assert math.isclose(item["rot"], 211.2, abs_tol=1e-6)
+
+
+def test_chamfered_pad_keeps_its_cut_corners(tmp_path):
+    # techy-robot motor board: L2 is a 5.8 x 2.1 roundrect pad with two 0.42 mm
+    # chamfered corners. Treating it as a full rectangle invented copper at those
+    # corners and gave false short and mask-bridge findings on passing tracks.
+    pcb = tmp_path / "chamfer.kicad_pcb"
+    pcb.write_text(
+        '(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal))\n'
+        ' (footprint "lib:L" (layer "F.Cu") (at 125.45 127.35 90)\n'
+        ' (property "Reference" "L2")\n'
+        ' (pad "1" smd roundrect (at 0 -1.95 90) (size 5.8 2.1) (layers "F.Cu" "F.Mask" "F.Paste")\n'
+        ' (roundrect_rratio 0) (chamfer_ratio 0.2) (chamfer top_left top_right) (net 18 "Net-(Q1-S)"))\n'
+        ' )\n'
+        ')\n',
+        encoding="utf-8",
+    )
+    from pcb_sentinel.engine.geometry import pad_copper_item, point_in_poly
+    pad = parse_pcb(pcb).footprints[0].pads[0]
+    item = pad_copper_item(pad)
+    assert item["kind"] == "poly"
+    xs = [p[0] for p in item["pts"]]
+    ys = [p[1] for p in item["pts"]]
+    # Two cut corners give a 6-point outline instead of a 4-point rectangle.
+    assert len(item["pts"]) == 6
+    eps = 0.05
+    outside = sum(
+        1 for corner in ((min(xs), min(ys)), (max(xs), min(ys)), (max(xs), max(ys)), (min(xs), max(ys)))
+                    if not point_in_poly(corner[0] + (eps if corner[0] == min(xs) else -eps),
+                                 corner[1] + (eps if corner[1] == min(ys) else -eps), item["pts"])
+    )
+    assert outside == 2, "the two chamfered corners must not hold copper"
 
 
 def test_rotated_rect_does_not_fill_its_bounding_box():
@@ -140,3 +179,75 @@ def test_rotated_pad_geometry_matches_oval_item_symmetry():
     b = oval_pad_item(0.0, 0.0, 4.0, 2.0, 0.0)
     assert (a["w"], a["h"], a["rr"]) == (b["w"], b["h"], b["rr"])
     assert math.isclose(item_distance(a, b), -2.0, abs_tol=1e-9)
+
+
+# ---------------- 4/6-layer corpus boards ----------------
+
+def _board(tmp_path, body: str):
+    p = tmp_path / "b.kicad_pcb"
+    p.write_text('(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal) (31 "B.Cu" signal))\n' + body + '\n)\n',
+                 encoding="utf-8")
+    return parse_pcb(p)
+
+
+def test_track_passing_over_a_pad_is_a_connection(tmp_path):
+    # m1geo Pi5 PCIe: R9.2 sits on a track that crosses the pad; both track ends
+    # are far from the pad centre, so an endpoint test called the net open.
+    b = _board(tmp_path,
+               ' (net 1 "N1")\n'
+               ' (footprint "lib:R" (layer "F.Cu") (at 10 5 0)\n'
+               '  (property "Reference" "R1")\n'
+               '  (pad "2" smd roundrect (at 0 0) (size 1.4 1.2) (layers "F.Cu") (net 1 "N1"))\n'
+               '  (pad "1" smd roundrect (at 0 4) (size 1.4 1.2) (layers "F.Cu") (net 1 "N1")))\n'
+               ' (footprint "lib:R" (layer "F.Cu") (at 30 5 0)\n'
+               '  (property "Reference" "R2")\n'
+               '  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "N1")))\n'
+               ' (segment (start 5 5.05) (end 30 5) (width 0.25) (layer "F.Cu") (net 1))\n'
+               ' (segment (start 10 5) (end 10 9) (width 0.25) (layer "F.Cu") (net 1))\n')
+    ng = RouteGraph.build(b).nets["N1"]
+    assert len(ng.components) == 1, "track crossing R1.2 must connect both pads"
+
+
+def test_zone_patch_inside_a_pour_connects_its_pad(tmp_path):
+    # waterloo-rocketry processor: a small GND zone on a connector pad sits inside
+    # the big GND pour on the same layer. Same copper means one connection.
+    b = _board(tmp_path,
+               ' (net 1 "GND")\n'
+               ' (footprint "lib:J" (layer "F.Cu") (at 10 10 0)\n'
+               '  (property "Reference" "J1")\n'
+               '  (pad "4" thru_hole circle (at 0 0) (size 1 1) (layers "*.Cu") (net 1 "GND"))\n'
+               '  (pad "1" smd rect (at 10 0) (size 1 1) (layers "F.Cu") (net 1 "GND")))\n'
+               ' (zone (net 1) (net_name "GND") (layer "F.Cu")\n'
+               '  (polygon (pts (xy 0 0) (xy 30 0) (xy 30 20) (xy 0 20)))\n'
+               '  (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 30 0) (xy 30 20) (xy 0 20))))\n'
+               ' (zone (net 1) (net_name "GND") (layer "F.Cu")\n'
+               '  (polygon (pts (xy 9 9) (xy 11 9) (xy 11 11) (xy 9 11)))\n'
+               '  (filled_polygon (layer "F.Cu") (pts (xy 9 9) (xy 11 9) (xy 11 11) (xy 9 11))))\n')
+    ng = RouteGraph.build(b).nets["GND"]
+    assert len(ng.components) == 1, "pad in the small zone must join the main pour"
+
+
+def test_netclass_assignment_with_a_list_of_classes():
+    # KiCad 8/9 project files map a net to a list of net class names.
+    from pcb_sentinel.parsers import _assign_netclass
+    from pcb_sentinel.parsers import NetClass
+    classes = {"Default": NetClass(name="Default"), "tight_pitch": NetClass(name="tight_pitch", clearance=0.1)}
+    nc = _assign_netclass("GND", classes, [], {"GND": ["tight_pitch"]})
+    assert nc.name == "tight_pitch"
+    assert _assign_netclass("GND", classes, [], {"GND": "Default"}).name == "Default"
+
+
+def test_project_design_rules_tighten_the_profile():
+    from pcb_sentinel.engine.profiles import apply_project_rules
+    pro = {"board": {"design_settings": {"rules": {
+        "min_through_hole_diameter": 0.15, "min_via_annular_width": 0.075, "min_copper_edge_clearance": 0.0}}}}
+    out = apply_project_rules(MANUFACTURER_PROFILES["generic-4layer"], pro)
+    assert out["min_drill"] == 0.15 and out["min_annular"] == 0.075
+    assert out["edge_clearance"] == 0.0
+    assert out["project_rules"]["min_drill"]["source"] == "project rule min_through_hole_diameter"
+    assert MANUFACTURER_PROFILES["generic-4layer"]["min_drill"] == 0.2  # profile itself is untouched
+
+
+def test_clearance_equal_to_the_limit_is_not_a_violation():
+    from pcb_sentinel.engine.geometry import MM_TOL
+    assert MM_TOL == 0.001

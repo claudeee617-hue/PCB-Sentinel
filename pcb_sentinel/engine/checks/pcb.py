@@ -9,7 +9,7 @@ from ...ir import (
     FAIL, PASS, WARNING, BLOCKED, INCONCLUSIVE, NOT_APPLICABLE, ERROR, CRITICAL,
 )
 from ...models import Finding
-from ..geometry import bbox_intersection, item_bbox, item_distance, point_in_poly
+from ..geometry import MM_TOL, bbox_intersection, item_bbox, item_distance, point_in_poly
 from .base import (
     Check, aggregate_state, finding, netclass_for, register, required_clearance,
     run_tool,
@@ -284,8 +284,8 @@ class TrackWidthCheck(Check):
             nc = netclass_for(ctx, t.net_name)
             nc_w = nc.track_width if nc else 0.25
             req = max(nc_w, mfg_min)
-            if t.width < req - 1e-6:
-                below_fab = t.width < mfg_min - 1e-6
+            if t.width < req - MM_TOL:
+                below_fab = t.width < mfg_min - MM_TOL
                 findings.append(finding(
                     self.id, f"Track width {t.width:.3f} mm below required {req:.3f} mm on net {t.net_name or '(no net)'}",
                     state=FAIL if below_fab else WARNING, severity=ERROR if below_fab else WARNING, category="geometry",
@@ -352,7 +352,7 @@ class ClearanceCheck(Check):
                 checked_pairs += 1
                 req = required_clearance(ctx, it["net"], other["net"])
                 gap = item_distance(it, other)
-                if gap < req - 1e-6:
+                if gap < req - MM_TOL:
                     total += 1
                     if len(findings) >= 150:
                         continue
@@ -420,9 +420,9 @@ class CopperEdgeCheck(Check):
                 d = item_distance(it, es)
                 if d < best:
                     best = d
-                    if best < req - 1e-6:
+                    if best < req - MM_TOL:
                         break
-            if best < req - 1e-6:
+            if best < req - MM_TOL:
                 total += 1
                 if len(findings) >= 100:
                     continue
@@ -465,7 +465,7 @@ class AnnularRingCheck(Check):
         for i, v in enumerate(b.vias):
             checked += 1
             ring = (v.size - v.drill) / 2.0
-            if ring < req_ring - 1e-6:
+            if ring < req_ring - MM_TOL:
                 findings.append(finding(
                     self.id, f"Via annular ring {ring:.3f} mm below {req_ring:.3f} mm",
                     state=FAIL, severity=ERROR, category="manufacturing",
@@ -476,7 +476,7 @@ class AnnularRingCheck(Check):
                     evidence="(via size - drill) / 2", suggested_fix="Increase via diameter or reduce drill size.",
                     repair_tier="B", repair_action=f"fix_via_size:{i}:{v.drill + 2 * req_ring:.4f}",
                     confidence="high", artifact="pcb", source_file=b.file, source_line=v.line))
-            if v.drill < min_drill - 1e-6:
+            if v.drill < min_drill - MM_TOL:
                 findings.append(finding(
                     self.id, f"Via drill {v.drill:.3f} mm below fab minimum {min_drill:.3f} mm",
                     state=FAIL, severity=ERROR, category="manufacturing",
@@ -497,7 +497,7 @@ class AnnularRingCheck(Check):
                 dw = p.drill_w or p.drill
                 dh = p.drill_h or p.drill
                 ring = min((p.w - dw) / 2.0, (p.h - dh) / 2.0)
-                if ring < req_ring - 1e-6:
+                if ring < req_ring - MM_TOL:
                     findings.append(finding(
                         self.id, f"Pad annular ring {ring:.3f} mm below {req_ring:.3f} mm on {fp.ref}.{p.number}",
                         state=FAIL, severity=ERROR, category="manufacturing",
@@ -509,7 +509,7 @@ class AnnularRingCheck(Check):
                         suggested_fix="Use a larger pad or a smaller drill.", repair_tier="B",
                         artifact="pcb", source_file=b.file, source_line=p.line))
                 smallest = min(dw, dh)
-                if smallest < min_drill - 1e-6:
+                if smallest < min_drill - MM_TOL:
                     p.drill = smallest
                     findings.append(finding(
                         self.id, f"Pad drill {p.drill:.3f} mm below fab minimum on {fp.ref}.{p.number}",
@@ -568,7 +568,7 @@ class HoleSpacingCheck(Check):
                     req = max(pad_req, via_req)  # mixed pair: use the stricter rule
                 dist = math.hypot(a["x"] - c["x"], a["y"] - c["y"])
                 gap = dist - (a["d"] + c["d"]) / 2.0
-                if gap < req - 1e-6:
+                if gap < req - MM_TOL:
                     total += 1
                     if len(findings) >= 100:
                         continue
@@ -648,7 +648,7 @@ class ViaChecks(Check):
         smd_pads = [(fp, p) for fp in b.footprints for p in fp.pads if p.ptype == "smd"]
         for i, v in enumerate(b.vias):
             nc = netclass_for(ctx, v.net_name)
-            if nc and v.size < nc.via_diameter - 1e-6:
+            if nc and v.size < nc.via_diameter - MM_TOL:
                 findings.append(finding(
                     self.id, f"Via diameter {v.size:.3f} mm below net class {nc.via_diameter:.3f} mm",
                     state=WARNING, severity=WARNING, category="geometry",
@@ -659,7 +659,7 @@ class ViaChecks(Check):
                     suggested_fix="Use the net class via diameter.", repair_tier="B",
                     repair_action=f"fix_via_size:{i}:{nc.via_diameter:.4f}",
                     artifact="pcb", source_file=b.file, source_line=v.line))
-            if nc and v.drill < nc.via_drill - 1e-6:
+            if nc and v.drill < nc.via_drill - MM_TOL:
                 findings.append(finding(
                     self.id, f"Via drill {v.drill:.3f} mm below net class {nc.via_drill:.3f} mm",
                     state=WARNING, severity=WARNING, category="geometry",

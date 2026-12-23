@@ -237,3 +237,43 @@ def _derive_citation_fields(profiles: dict) -> None:
 _derive_citation_fields(MANUFACTURER_PROFILES)
 
 DEFAULT_MANUFACTURER = "generic-2layer"
+
+# Project design rule (board.design_settings.rules in .kicad_pro) -> profile limit
+_PROJECT_RULE_LIMITS = {
+    "min_clearance": "min_clearance",
+    "min_track_width": "min_track",
+    "min_through_hole_diameter": "min_drill",
+    "min_via_annular_width": "min_annular",
+    "min_hole_to_hole": "min_hole_to_hole",
+    "min_copper_edge_clearance": "edge_clearance",
+}
+
+
+def apply_project_rules(profile: dict, pro_data: dict | None) -> dict:
+    """Use the board's own KiCad design rules when they are tighter than the profile.
+
+    A board that declares 0.25 mm via drills in its project rules is checked against
+    0.25 mm, not against a generic 0.30 mm guess. The applied limits are recorded in
+    the returned profile under ``project_rules`` so the report shows their source.
+    """
+    out = dict(profile)
+    if not isinstance(pro_data, dict):
+        return out
+    rules = ((pro_data.get("board") or {}).get("design_settings") or {}).get("rules") or {}
+    if not isinstance(rules, dict):
+        return out
+    applied: dict[str, dict] = {}
+    for rule_key, limit_key in _PROJECT_RULE_LIMITS.items():
+        val = rules.get(rule_key)
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or val < 0:
+            continue
+        current = out.get(limit_key)
+        # A declared 0 is KiCad's "no limit" and is applied as such.
+        if isinstance(current, (int, float)) and val < float(current):
+            out[limit_key] = float(val)
+            applied[limit_key] = {"value": float(val), "source": f"project rule {rule_key}"}
+    if applied:
+        out["project_rules"] = applied
+        out["notes"] = list(profile.get("notes") or []) + [
+            "Limits in project_rules come from the board's own KiCad design rules and are tighter than the selected profile."]
+    return out
