@@ -123,3 +123,15 @@ def test_profiles_include_new_checks():
         for cid in ("silk_width", "silk_over_pad", "mask_sliver"):
             assert cid in PROFILES[name]["checks"]
     assert "mask_sliver" not in PROFILES["Quick"]["checks"]
+
+
+def test_silk_text_height_below_minimum_is_flagged(tmp_path):
+    text = lambda y, h: (f'(gr_text "T{y}" (at 5 {y}) (layer "F.SilkS") '
+                         f'(effects (font (size {h} {h}) (thickness 0.15))))')
+    board = _board(tmp_path, _pad(1, 0), extra=text(20, 0.6) + text(25, 0.8) + text(30, 1.0))
+    res = _run("silk_width", board)
+    assert res.metrics["height_violations"] == 1
+    assert [f.observed for f in res.findings] == [0.6]
+    assert res.state == WARNING
+    relaxed = _run("silk_width", board, options={"min_silk_text_height_mm": 0.5})
+    assert relaxed.metrics["height_violations"] == 0 and relaxed.state == PASS

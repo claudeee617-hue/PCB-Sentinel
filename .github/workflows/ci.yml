@@ -45,7 +45,7 @@ jobs:
           retention-days: 3
 
   real-tools:
-    name: real KiCad 9 + ngspice tests
+    name: real KiCad 9 + ngspice tests (root chroot)
     runs-on: ubuntu-24.04
     env:
       PCB_SENTINEL_KICAD_CLI: /usr/local/bin/kicad-cli-9
@@ -59,14 +59,18 @@ jobs:
         run: sudo bash scripts/setup_sandbox_tools.sh
       - name: Install
         run: python -m pip install -e ".[dev]"
-      - name: Doctor
-        run: pcb-sentinel doctor
-      - name: Run tests (expect 41 passed, 0 skipped)
-        run: pytest -q
-      - name: Verify DemoBoard (gate HOLD -> exit code 2 expected)
+      - name: Doctor (run as root so the chroot wrapper can execute)
+        run: |
+          sudo env PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9 "$(command -v pcb-sentinel)" doctor | tee /tmp/pcb-sentinel-doctor.txt
+          grep -Eq '"version": "9\.' /tmp/pcb-sentinel-doctor.txt
+          grep -q 'ngspice-' /tmp/pcb-sentinel-doctor.txt
+          ! grep -q 'BLOCKED:' /tmp/pcb-sentinel-doctor.txt
+      - name: Run tests with real KiCad 9 + ngspice (root chroot)
+        run: sudo env PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9 "$(command -v pytest)" -q
+      - name: Verify DemoBoard with real tools (gate HOLD -> exit code 2 expected)
         run: |
           set +e
-          pcb-sentinel verify samples/DemoBoard.zip --profile Deep --out out/ci --bundle
+          sudo env PCB_SENTINEL_KICAD_CLI=/usr/local/bin/kicad-cli-9 "$(command -v pcb-sentinel)" verify samples/DemoBoard.zip --profile Deep --out out/ci --bundle
           rc=$?
           set -e
           test "$rc" -eq 2 || { echo "expected exit 2 (HOLD), got $rc"; exit 1; }
@@ -74,7 +78,7 @@ jobs:
           test -f out/ci/result_bundle.zip
 
   docker:
-    name: docker build + smoke test
+    name: Docker build + container smoke test
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -112,9 +116,8 @@ jobs:
         run: docker rm -f pcb-sentinel || true
 
   e2e:
-    name: Playwright browser smoke (optional)
+    name: Playwright E2E (Chromium + Firefox + WebKit)
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
@@ -131,18 +134,89 @@ jobs:
       - name: Install frontend
         working-directory: frontend
         run: npm ci --no-audit --no-fund && npm run build
-      - name: Install Playwright
+      - name: Install all Playwright browsers and OS dependencies
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium firefox webkit
       - name: Generate demo board
         run: python samples/make_sample.py
       - name: Start API
         run: |
           nohup pcb-sentinel serve --host 127.0.0.1 --port 8000 > /tmp/api.log 2>&1 &
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/api/health >/dev/null && break; sleep 1; done
-      - name: Run E2E
+      - name: Run cross-browser E2E
         working-directory: frontend
         run: npx playwright test
       - name: Stop API
         if: always()
         run: pkill -f "pcb-sentinel serve" || true
+
+  safari-native:
+    name: Native Safari smoke test (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install app and Selenium
+        run: |
+          python -m pip install -e . selenium
+          cd frontend && npm ci --no-audit --no-fund && npm run build
+      - name: Run native Safari WebDriver smoke test
+        run: |
+          sudo safaridriver --enable
+          nohup pcb-sentinel serve --host 127.0.0.1 --port 8000 > /tmp/pcb-sentinel-api.log 2>&1 &
+          python - <<'PY'
+          import json
+          import time
+          import urllib.request
+          from selenium import webdriver
+          from selenium.webdriver.support.ui import WebDriverWait
+
+          base = "http://127.0.0.1:8000"
+          deadline = time.time() + 60
+          while time.time() < deadline:
+              try:
+                  with urllib.request.urlopen(base + "/api/health", timeout=2) as response:
+                      health = json.load(response)
+                  if health.get("status") == "ok":
+                      break
+              except Exception:
+                  time.sleep(1)
+          else:
+              raise RuntimeError("PCB Sentinel API did not become healthy")
+
+          driver = webdriver.Safari()
+          try:
+              driver.set_window_size(1440, 1000)
+              driver.get(base + "/")
+              WebDriverWait(driver, 20).until(lambda d: "PCB Sentinel" in d.title)
+              WebDriverWait(driver, 20).until(
+                  lambda d: d.execute_script("return !!document.querySelector('#app') && document.querySelector('#app').innerText.length > 0")
+              )
+              desktop = driver.execute_script(
+                  "return {width: innerWidth, scrollWidth: document.documentElement.scrollWidth, title: document.title}"
+              )
+              assert desktop["scrollWidth"] <= desktop["width"] + 1, desktop
+
+              # Resize the real Safari window to a narrow viewport where supported.
+              driver.set_window_size(390, 844)
+              driver.refresh()
+              WebDriverWait(driver, 20).until(lambda d: "PCB Sentinel" in d.title)
+              mobile = driver.execute_script(
+                  "return {width: innerWidth, scrollWidth: document.documentElement.scrollWidth}"
+              )
+              if mobile["width"] <= 430:
+                  assert mobile["scrollWidth"] <= mobile["width"] + 1, mobile
+              else:
+                  print("Safari did not accept a 390px window; narrow layout is covered by Playwright WebKit.")
+              print(json.dumps({"browser": "native Safari", "health": health, "desktop": desktop, "mobile": mobile}, indent=2))
+          finally:
+              driver.quit()
+          PY

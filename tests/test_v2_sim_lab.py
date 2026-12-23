@@ -20,7 +20,7 @@ def test_all_builtin_profiles_cite_source_and_date():
             assert key in fs and "2026-12-20" in fs[key], (pid, key)
 
 
-def test_power_on_sequence_has_simulation_block_without_ngspice():
+def test_power_on_sequence_has_simulation_block_without_ngspice(no_external_tools):
     r = sp.power_on_sequence(fake_job(), [
         {"rail": "+5V", "voltage_v": 5, "delay_ms": 1, "ramp_ms": 2},
         {"rail": "OUT", "voltage_v": 3.3, "delay_ms": 2, "ramp_ms": 1},

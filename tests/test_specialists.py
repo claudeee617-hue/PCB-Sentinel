@@ -143,7 +143,7 @@ def test_monte_carlo_and_worst_case_require_declared_inputs():
     assert wc["state"] == "ANALYTICALLY_ESTIMATED" and len(wc["corners"]) == 2
 
 
-def test_stress_and_datasheet_inputs_are_validated():
+def test_stress_and_datasheet_inputs_are_validated(no_external_tools):
     job = fake_job()
     assert sp.thermal_stress(job, {})["state"] == "BLOCKED"
     th = sp.thermal_stress(job, {"components": [{"ref": "U1", "power_w": 0.5, "theta_ja_c_per_w": 50, "ambient_c": 25, "max_junction_c": 40}]})

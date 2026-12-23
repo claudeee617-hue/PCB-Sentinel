@@ -118,6 +118,17 @@ const $ = (sel: string) => document.querySelector(sel) as HTMLElement | null;
 const $$ = (sel: string) => Array.from(document.querySelectorAll(sel)) as HTMLElement[];
 const view = () => S.view;
 
+function timeAgo(iso: string): string {
+  const t = Date.parse(iso || "");
+  if (!isFinite(t)) return String(iso || "");
+  const sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (sec < 60) return "just now";
+  if (sec < 3600) return `${Math.floor(sec / 60)} min ago`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+  if (sec < 86400 * 30) return `${Math.floor(sec / 86400)}d ago`;
+  return new Date(t).toISOString().slice(0, 10);
+}
+
 const VIEWS = [
   ["import", "Import project"],
   ["project", "Project & run"],
@@ -297,6 +308,7 @@ function importView() {
   return `
   <h1>Import a KiCad project</h1>
   <p class="sub">Upload one complete project ZIP. PCB Sentinel validates the archive, unpacks it into an isolated read-only workspace, and inventories every artifact. Source files stay on this machine.</p>
+  <div class="import-grid">
   <div class="card">
     <div class="dropzone" id="dropzone">
       <div class="dz-icon"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></div>
@@ -308,16 +320,18 @@ function importView() {
       <div id="uploadprog" class="hint" style="margin-top:8px"></div>
     </div>
   </div>
-  ${imp ? importResultHtml(imp) : ""}
   <div class="card">
     <h2>Recent projects</h2>
-    ${S.projects.length ? `<table><tr><th>Project</th><th>Status</th><th>Files</th><th>Created</th><th></th></tr>
-      ${S.projects.map((p: any) => `<tr><td><b>${esc(p.name)}</b><div class="muted small">${esc(p.zip_name)}</div></td>
+    ${S.projects.length ? `<div style="overflow-x:auto"><table><tr><th>Project</th><th>Status</th><th>Files</th><th>Created</th><th></th></tr>
+      ${(S.showAllProjects ? S.projects : S.projects.slice(0, 5)).map((p: any) => `<tr><td><b>${esc(p.name)}</b><div class="muted small">${esc(p.zip_name)}</div></td>
       <td><span class="badge ${p.status === "ready" ? "b-PASS" : "b-WARNING"}">${esc(p.status)}</span></td>
-      <td>${p.files}</td><td class="muted">${esc(p.created_at)}</td>
-      <td><button class="ghost small" data-open-project="${esc(p.id)}">Open</button></td></tr>`).join("")}</table>`
-      : `<p class="muted">No projects imported yet.</p>`}
-  </div>`;
+      <td>${p.files}</td><td class="muted" title="${esc(p.created_at)}">${esc(timeAgo(p.created_at))}</td>
+      <td><button class="ghost small" data-open-project="${esc(p.id)}">Open</button></td></tr>`).join("")}</table></div>
+      ${S.projects.length > 5 ? `<button class="ghost small" id="toggleprojects" style="margin-top:10px">${S.showAllProjects ? "Show fewer" : `Show all ${S.projects.length}`}</button>` : ""}`
+      : `<p class="muted">No projects imported yet. Drop a KiCad ZIP to start your first one.</p>`}
+  </div>
+  </div>
+  ${imp ? importResultHtml(imp) : ""}`;
 }
 
 function importResultHtml(imp: any) {
@@ -416,9 +430,9 @@ function liveView() {
   <p class="sub">Progress is computed from completed work units (checks planned against eligible items), not an animation timer.</p>
   <div class="card">
     <div class="runhero">
-      <div class="scanner"><div class="ring"></div><div class="ring r2"></div><div class="ring r3"></div><div class="core"></div><div class="pct">${Math.round(L.percent || 0)}%</div></div>
+      <div class="pct" aria-hidden="true">${Math.round(L.percent || 0)}<small>%</small></div>
       <div class="runmeta">
-        <div class="current">${esc(pr.current_check || "Starting...")}</div>
+        <div class="current">${esc(S.job?.status === "completed" ? "Verification complete" : pr.current_check || "Starting...")}</div>
         <div class="scanline"><i style="width:${Math.min(100, L.percent || 0)}%"></i></div>
         <div class="muted small">Completed checks: ${pr.completed_checks ?? 0} / ${pr.total_checks ?? (S.job?.progress?.total_checks ?? 0)} &middot; Work units: ${pr.completed_units ?? 0} / ${pr.total_units ?? 0}
         &middot; ETA: ${pr.eta_seconds === null || pr.eta_seconds === undefined ? "estimating" : num(pr.eta_seconds, 0) + " s"}</div>
@@ -485,31 +499,45 @@ function findingDetail(f: any) {
   </div>`;
 }
 
+function checkMap(checks: any[]): string {
+  if (!checks.length) return `<p class="muted small">Waiting for the first check...</p>`;
+  const groups = new Map<string, any[]>();
+  for (const c of checks) {
+    const g = String(c.category || "other").replace(/_/g, " ");
+    groups.set(g, [...(groups.get(g) || []), c]);
+  }
+  return `<div class="cmap">${[...groups].map(([g, list]) => `<div class="cmap-group"><span class="cmap-name">${esc(g.replace(/^./, (x) => x.toUpperCase()))}</span><div class="cmap-cells">${list.map((c: any) => `<button type="button" class="cell s-${esc(c.state)}" data-cell="${esc(c.check_id)}" aria-label="${esc(c.name || c.check_id)}: ${esc(c.state)}" title="${esc(c.name || c.check_id)}: ${esc(c.state)}"></button>`).join("")}</div></div>`).join("")}</div>
+  <div class="cmap-key"><span><i class="s-PASS"></i>Clean</span><span><i class="s-FAIL"></i>Failed</span><span><i class="s-WARNING"></i>Warning</span><span><i class="s-BLOCKED"></i>Not verified</span><span><i class="s-NOT_APPLICABLE"></i>Not applicable</span></div>`;
+}
+
 function verdictHero(job: any, gate: string, gcls: string): string {
   const checks = job.checks || [];
   const ran = checks.filter((c: any) => c.state !== "NOT_RUN").length;
   const clean = checks.filter((c: any) => c.state === "PASS").length;
-  const p = ran ? Math.round((clean / ran) * 100) : 0;
   const fc: Record<string, number> = {};
   for (const f of S.findings) fc[f.state] = (fc[f.state] || 0) + 1;
   const errors = fc.FAIL || 0, warns = fc.WARNING || 0;
   const blocked = (fc.BLOCKED || 0) + (fc.INCONCLUSIVE || 0) + (fc.UNSUPPORTED || 0);
   const word = gcls === "PASS" ? "No blockers found" : gcls === "HOLD" ? "Release on hold" : "Needs review";
+  const reasons = String(job.gate_reason || "").split(";").map((x) => x.trim()).filter(Boolean);
   return `<section class="verdict v-${gcls}" aria-label="Release gate">
-    <div class="ring" style="--p:${p}" role="img" aria-label="${clean} of ${ran} checks ran clean"><span class="ring-n">${p}<small>%</small></span><span class="ring-l">clean</span></div>
     <div class="verdict-body">
       <div class="verdict-word">${word}</div>
       <div class="verdict-gate">${esc(gate)}</div>
-      <p class="verdict-why">${esc(job.gate_reason || "")}</p>
-      <div class="verdict-chips">
-        <span class="chip c-err"><b>${errors}</b> errors</span>
-        <span class="chip c-warn"><b>${warns}</b> warnings</span>
-        <span class="chip c-blk"><b>${blocked}</b> not verified</span>
-      </div>
+      <dl class="tally">
+        <div class="t-err"><dt>Errors</dt><dd data-count="${errors}">${errors}</dd></div>
+        <div class="t-warn"><dt>Warnings</dt><dd data-count="${warns}">${warns}</dd></div>
+        <div class="t-blk"><dt>Not verified</dt><dd data-count="${blocked}">${blocked}</dd></div>
+      </dl>
+      ${reasons.length ? `<ul class="verdict-why">${reasons.slice(0, 4).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
       <div class="verdict-actions">
-        <button class="primary small" data-scroll="findings-card">Review findings</button>
-        <button class="ghost small" data-goto="reports">Open reports</button>
+        <button class="primary" data-scroll="findings-card">Review findings</button>
+        <button class="ghost" data-goto="reports">Open reports</button>
       </div>
+    </div>
+    <div class="verdict-map">
+      <div class="verdict-score" role="img" aria-label="${clean} of ${ran} checks ran clean"><b>${clean}</b><span>of ${ran} checks ran clean</span></div>
+      ${checkMap(checks)}
     </div>
   </section>`;
 }
@@ -529,22 +557,6 @@ function resultsView() {
   <h1>Results &middot; ${esc(S.project?.name || "")}</h1>
   <p class="sub">Job <span class="mono">${esc(job.id)}</span> &middot; profile <b>${esc(job.profile)}</b> &middot; ${esc(job.status)}</p>
   ${gate && gate !== "RUNNING" ? verdictHero(job, gate, gcls) : ""}
-  ${(() => {
-    const checks = job.checks || [];
-    const fc: Record<string, number> = {};
-    for (const f of S.findings) fc[f.state] = (fc[f.state] || 0) + 1;
-    const errors = fc.FAIL || 0, warns = fc.WARNING || 0, blocked = (fc.BLOCKED || 0) + (fc.INCONCLUSIVE || 0) + (fc.UNSUPPORTED || 0);
-    const ran = checks.filter((c: any) => c.state !== "NOT_RUN").length;
-    const passed = checks.filter((c: any) => c.state === "PASS").length;
-    return `<div class="kpis">
-      <div class="stat info"><div class="label">Checks run</div><div class="value"><span data-count="${ran}">${ran}</span><span style="font-size:16px;color:var(--muted);font-weight:600"> / ${checks.length}</span></div><div class="meta">${passed} passed clean</div></div>
-      <div class="stat err"><div class="label">Errors</div><div class="value" data-count="${errors}">${errors}</div><div class="meta">blocking findings (FAIL)</div></div>
-      <div class="stat warn"><div class="label">Warnings</div><div class="value" data-count="${warns}">${warns}</div><div class="meta">review before release</div></div>
-      <div class="stat blocked"><div class="label">Not verified</div><div class="value" data-count="${blocked}">${blocked}</div><div class="meta">blocked / inconclusive</div></div>
-      <div class="stat ok"><div class="label">Clean checks</div><div class="value" data-count="${passed}">${passed}</div><div class="meta">no findings</div></div>
-      <div class="stat info"><div class="label">Gate</div><div class="value" style="font-size:19px;letter-spacing:0;margin-top:10px">${esc(gate || "PENDING")}</div><div class="meta">${esc(job.profile || "")} profile</div></div>
-    </div>`;
-  })()}
   <div class="card">
     <h2>Coverage <span class="muted small" style="font-weight:500;letter-spacing:0">work completion ratios, not a correctness probability</span></h2>
     <div class="grid">
@@ -960,7 +972,14 @@ function render() {
     default: mainHtml = importView();
   }
   const navBtn = ([id, label]: string[]) => `<button class="navbtn ${S.view === id ? "active" : ""}" data-nav="${id}" aria-label="${esc(label)}" ${S.view === id ? 'aria-current="page"' : ""} ${needsJob(id) && !S.jobId ? "disabled" : ""}>${icon(id)}<span class="lbl">${label}</span>${id === "results" && S.findings.length ? `<span class="navpill" aria-label="${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length} open findings">${S.findings.filter((f: any) => f.state === "FAIL" || f.state === "WARNING").length}</span>` : ""}</button>`;
-  const nav = `<div class="nav-group">Workspace</div>${VIEWS.slice(0, 3).map(navBtn).join("")}<div class="nav-group">Analysis</div>${VIEWS.slice(3).map(navBtn).join("")}`;
+  const NAV_GROUPS: [string, string[]][] = [
+    ["Workspace", ["import", "project", "live"]],
+    ["Inspect", ["results", "board", "nets", "viewer3d", "heatmap"]],
+    ["Manufacturing", ["manufacturing", "panel", "assembly", "bomassist", "datasheets", "fabtools"]],
+    ["Simulate", ["simulation", "testbench", "specialists", "advisors"]],
+    ["Review & release", ["insights", "structure", "collab", "compare", "history", "reports"]],
+  ];
+  const nav = NAV_GROUPS.map(([title, ids]) => `<div class="nav-group">${title}</div><div class="nav-trace">${ids.map((id) => VIEWS.find((v) => v[0] === id)).filter(Boolean).map((v) => navBtn(v as string[])).join("")}</div>`).join("");
   const tc = S.toolchain || {};
   const toolChips = ["kicad-cli", "ngspice"].map((k) => {
     const t = tc[k];
@@ -969,12 +988,11 @@ function render() {
     return `<span class="toolchip ${t.available ? "on" : "off"}" title="${esc(t.note || t.version || k)}"><i></i>${esc(k)} &middot; ${esc(v)}</span>`;
   }).join("");
   const currentLabel = VIEWS.find((v) => v[0] === S.view)?.[1] || "";
-  const topbar = `<div class="topbar"><div class="crumb"><span class="slash">/</span><b>${esc(S.project?.name || "No project")}</b><span class="slash">/</span><span>${esc(currentLabel)}</span></div><button class="palette-trigger" data-open-palette aria-label="Open command palette (Control K)"><span>Jump to&hellip;</span><kbd>Ctrl K</kbd></button>${toolChips}${S.jobId ? `<span class="toolchip on"><i></i>job ${esc(S.jobId)}</span>` : ""}</div>`;
+  const topbar = `<div class="topbar"><button class="menubtn" data-menu aria-label="Open menu" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div class="crumb"><span class="slash">/</span><b>${esc(S.project?.name || "No project")}</b><span class="slash">/</span><span>${esc(currentLabel)}</span></div><button class="palette-trigger" data-open-palette aria-label="Open command palette (Control K)"><span>Jump to&hellip;</span><kbd>Ctrl K</kbd></button>${toolChips}${S.jobId ? `<span class="toolchip on"><i></i>job ${esc(S.jobId)}</span>` : ""}</div>`;
   const app = $("#app")!;
-  app.innerHTML = `<div class="sidebar">\n      <div class="brand">${LOGO}
+  app.innerHTML = `<div class="scrim" data-menu-close></div><div class="sidebar" id="sidebar">\n      <div class="brand">${LOGO}
       <div class="logo">PCB <span>Sentinel</span><small>verification cockpit &middot; v${esc(S.toolchain?.version || "1.4.0")}</small></div></div>
-      <div class="tagline">Verify what can be verified in software. Never hide an untested condition.</div>
-      ${nav}
+      <nav class="navlist" aria-label="Views">${nav}</nav>
       <div class="side-foot"><span class="dot"></span>Local-first &middot; files stay here<br>No fake PASS. No 100% guarantee.</div>
     </div>
     <div class="main" id="mainwrap">${topbar}<div class="content view-enter" id="main">${mainHtml}</div></div>`;
@@ -1005,13 +1023,22 @@ function renderLive() {
   bind();
 }
 
+function setMenu(open: boolean) {
+  $("#app")?.classList.toggle("menu-open", open);
+  $("[data-menu]")?.setAttribute("aria-expanded", String(open));
+}
+
 function bind() {
+  $("[data-menu]")?.addEventListener("click", () => { setMenu(true); ($(".navbtn.active") || $(".navbtn"))?.focus(); });
+  $("[data-menu-close]")?.addEventListener("click", () => setMenu(false));
+  $("#sidebar")?.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Escape") { setMenu(false); $("[data-menu]")?.focus(); } });
   $$("[data-goto]").forEach((b) => b.addEventListener("click", () => setView(b.dataset.goto!)));
   $$("[data-scroll]").forEach((b) => b.addEventListener("click", () => {
     const t = document.getElementById(b.dataset.scroll!);
     if (t) { t.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); t.setAttribute("tabindex", "-1"); (t as HTMLElement).focus({ preventScroll: true }); }
   }));
-  $$("[data-nav]").forEach((b) => b.addEventListener("click", () => { S.view = (b as HTMLElement).dataset.nav; render(); }));
+  $$("[data-nav]").forEach((b) => b.addEventListener("click", () => { setMenu(false); S.view = (b as HTMLElement).dataset.nav; render(); }));
+  $("#toggleprojects")?.addEventListener("click", () => { S.showAllProjects = !S.showAllProjects; render(); });
   $$("[data-open-project]").forEach((b) => b.addEventListener("click", async () => { await openProject((b as HTMLElement).dataset.openProject!); }));
   $$("[data-open-job]").forEach((b) => b.addEventListener("click", async () => { await loadJob((b as HTMLElement).dataset.openJob!, true); }));
   $$("[data-select-cand]").forEach((b) => b.addEventListener("click", async () => {
@@ -1089,6 +1116,17 @@ function bind() {
   $$("[data-toggle-txn]").forEach((b) => b.addEventListener("click", () => {
     const el = document.getElementById("diff-" + (b as HTMLElement).dataset.toggleTxn);
     if (el) el.style.display = el.style.display === "none" ? "block" : "none";
+  }));
+  $$("[data-cell]").forEach((el) => el.addEventListener("click", () => {
+    const cid = el.dataset.cell!;
+    S.findings = flattenFindings(S.job);
+    const mine = S.findings.filter((f: any) => f.check_id === cid);
+    if (!mine.length) { toast(`${el.title}. No findings to show.`); return; }
+    S.filter = { state: "", severity: "", text: cid };
+    S.selectedFindingId = mine[0].id;
+    S.view = "results";
+    render();
+    document.getElementById("findings-card")?.scrollIntoView({ block: "start" });
   }));
   $$("[data-jumpcheck]").forEach((tr) => tr.addEventListener("click", () => {
     S.filter = { state: "", severity: "", text: "" };
