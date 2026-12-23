@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PCB Sentinel: check a KiCad board before you order it</title>
+<meta name="description" content="PCB Sentinel checks KiCad projects for errors before fabrication. Explore a real run of the sample board.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%2322d3ee'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <a class="logo" href="#top">PCB <b>Sentinel</b></a>
+  <nav><a href="#three">3D</a><a href="#run">The run</a><a href="#caught">Findings</a><a href="#checks">Checks</a><a href="#layers">Layers</a><a href="#app">App</a><a href="#try">Try it</a></nav>
+  <button id="motion" type="button" aria-pressed="true">Motion on</button>
+</header>
+<main id="main">
+<section class="hero" id="top">
+  <div class="hero-text">
+    <h1>Your board looks fine. Look underneath.</h1>
+    <p>PCB Sentinel checks a KiCad project before you pay for fabrication. Move over the sample board to see the copper and what the run caught there.</p>
+    <div class="row">
+      <button id="xray" class="btn main" type="button" aria-pressed="false">Show all copper</button>
+      <a class="btn" href="https://github.com/claudeee617-hue/PCB-Sentinel">View the code</a>
+    </div>
+    <p class="note" id="provenance"></p>
+  </div>
+  <figure class="stage"><svg id="hero-board" role="img" aria-label="Sample circuit board. Moving the pointer reveals copper tracks and fault locations."></svg></figure>
+</section>
+
+<section id="three">
+  <h2>From plastic to lit</h2>
+  <p class="lead">Drag to turn the board. Switch each lighting effect off and on to see what it adds. Red and amber rings mark places the run flagged.</p>
+  <div id="gl" role="img" aria-label="Lit 3D model of the sample board"></div>
+  <div class="row" id="fx" role="group" aria-label="Lighting effects"></div>
+  <div class="row"><button class="btn main" id="fx-all" type="button">Show plain plastic</button></div>
+  <p class="note">Part bodies are simplified shapes placed on the real pad positions.</p>
+</section>
+
+<section id="run">
+  <h2>Watch the run</h2>
+  <p class="lead">This replays the recorded result of each check. It is not checking your files.</p>
+  <div class="run">
+    <ol id="log" tabindex="0" aria-label="Check results in order"></ol>
+    <aside class="verdict" aria-live="polite">
+      <strong id="stamp">Ready</strong>
+      <dl id="tally"></dl>
+      <button id="replay" class="btn main" type="button">Replay the run</button>
+    </aside>
+  </div>
+</section>
+
+<section id="caught">
+  <h2>What it caught</h2>
+  <p class="lead">Pick a finding. If it has a place on the board, the marker moves there.</p>
+  <div class="filters" role="group" aria-label="Filter findings"></div>
+  <div class="caught">
+    <ul id="list"></ul>
+    <div class="side"><svg id="find-board" role="img" aria-label="Copper view with the selected finding marked"></svg><p id="why" aria-live="polite"></p></div>
+  </div>
+</section>
+
+<section id="checks">
+  <h2>Checks, by area</h2>
+  <p class="lead">Turn a card over to see how each check in that area ended.</p>
+  <div id="cards"></div>
+</section>
+
+<section id="layers">
+  <h2>Pull the board apart</h2>
+  <p class="lead">Drag to spin it. Flick and it keeps going. Use the slider to separate the layers.</p>
+  <div class="orbit" id="orbit" tabindex="0" aria-label="3D view of board layers. Arrow keys rotate."><div id="stack"></div></div>
+  <label class="slider">Layer gap <input id="gap" type="range" min="0" max="110" value="46"></label>
+  <p class="note">A schematic drawing of the layers, not to scale.</p>
+</section>
+
+<section id="app">
+  <h2>Inside the app</h2>
+  <p class="lead">Screenshots of the dashboard with the sample board loaded. Drag, or use the buttons.</p>
+  <div class="ring-wrap" id="ring-wrap"><div id="ring"></div></div>
+  <div class="row center"><button class="btn" id="prev" type="button">Previous</button><span id="caption" aria-live="polite"></span><button class="btn" id="next" type="button">Next</button></div>
+  <dialog id="zoom"><form method="dialog"><button class="btn">Close</button></form><img alt=""></dialog>
+</section>
+
+<section id="try" class="try">
+  <div>
+    <h2>Run it on your own board</h2>
+    <p>This page is a showcase of one recorded run. To check your files, start the app. In a GitHub Codespace or on your computer:</p>
+    <pre><code>git clone https://github.com/claudeee617-hue/PCB-Sentinel
+cd PCB-Sentinel
+docker build -t pcb-sentinel .
+docker run --rm -p 127.0.0.1:8000:8000 pcb-sentinel</code></pre>
+    <p class="note">Then open port 8000. The Docker image has no KiCad, so native ERC and DRC show BLOCKED there. A clean run does not guarantee that a fabricated board will work.</p>
+    <a class="btn main" href="https://github.com/claudeee617-hue/PCB-Sentinel#readme">Read the setup guide</a>
+  </div>
+  <img src="img/board-iso.webp" alt="3D render of the sample board made with KiCad" loading="lazy">
+</section>
+</main>
+<footer>Made by Aniket Raj</footer>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script src="scene.js" defer></script>
+</body>
+</html>
