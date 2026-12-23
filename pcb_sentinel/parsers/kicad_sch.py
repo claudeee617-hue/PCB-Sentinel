@@ -219,6 +219,9 @@ def _build_connectivity(sch: Schematic) -> None:
             k = _pt(pin.x, pin.y)
             special_pts.append((pin.x, pin.y))
             if sym.is_power:
+                # PWR_FLAG only marks a net as driven; it does not name the net.
+                if (sym.power_net or sym.value or "").replace("_", "").upper() == "PWRFLAG":
+                    continue
                 # power pin acts as a global net label named by power_net/value
                 lbl = SchLabel(text=sym.power_net or sym.value or "PWR", x=pin.x, y=pin.y,
                                kind="global_label", source_file=sym.source_file, line=sym.line)
@@ -332,9 +335,8 @@ def _build_connectivity(sch: Schematic) -> None:
             lst = sch.nets.setdefault(name, [])
             if (pin.ref, pin.number) not in lst:
                 lst.append((pin.ref, pin.number))
-        if root in nc_roots and len(pins) == 1:
-            sch.unconnected_pins.append((pins[0].ref, pins[0].number))
-        elif len(pins) == 0 and labels:
+        # A no-connect marker means the pin is intentionally unconnected: not a finding.
+        if len(pins) == 0 and labels:
             pass
     # Unconnected: pins whose component has no other pins AND no labels AND no no_connect
     for root, comp in comps.items():
@@ -344,9 +346,11 @@ def _build_connectivity(sch: Schematic) -> None:
             p = pins[0]
             if (p.ref, p.number) not in sch.unconnected_pins:
                 sch.unconnected_pins.append((p.ref, p.number))
-    # single pin nets
+    # single pin nets (skip pins that carry an intentional no-connect marker)
+    nc_pins = {(p.ref, p.number) for r in nc_roots if len(comps.get(r, {}).get("pins", [])) == 1
+               for p in comps[r]["pins"]}
     for name, plist in sch.nets.items():
-        if len(plist) == 1:
+        if len(plist) == 1 and not all(pin in nc_pins for pin in plist):
             sch.single_pin_nets.append(name)
     # sort net pin lists
     for name in sch.nets:

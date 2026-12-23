@@ -43,7 +43,7 @@ def _pad_item(p) -> dict:
     # Non-square ovals/roundrects are treated as their bounding rect (documented approximation).
     if p.shape == "circle" or (p.shape == "oval" and abs(p.w - p.h) < 1e-6):
         return {"kind": "circle", "cx": p.x, "cy": p.y, "r": p.w / 2.0}
-    return rect_pad_item(p.x, p.y, p.w, p.h, p.rot)
+    return rect_pad_item(p.x, p.y, p.w, p.h, p.rot, p.rratio)
 
 
 def _text_cells(t: SilkText) -> list[list[tuple[float, float]]]:

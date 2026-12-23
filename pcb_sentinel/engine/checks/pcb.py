@@ -489,7 +489,8 @@ class AnnularRingCheck(Check):
                     artifact="pcb", source_file=b.file, source_line=v.line))
         for fp in b.footprints:
             for p in fp.pads:
-                if p.drill <= 0:
+                # Non-plated holes (mounting holes) have no copper ring to keep.
+                if p.drill <= 0 or p.ptype == "np_thru_hole":
                     continue
                 checked += 1
                 ring = (min(p.w, p.h) - p.drill) / 2.0

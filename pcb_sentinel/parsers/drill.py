@@ -15,6 +15,9 @@ def _plating_from_text(name: str, text: str) -> tuple[str, str]:
     if "pth" in low or "plated" in low:
         return "PTH", "filename"
     head = "\n".join(text.splitlines()[:40]).upper()
+    if "MIXEDPLATING" in head.replace(" ", ""):
+        # KiCad writes one mixed-plating file; each tool carries its own plating.
+        return "mixed", "file_comment"
     if "NON_PLATED" in head or "NPTH" in head or "TYPE=NON_PLATED" in head:
         return "NPTH", "file_comment"
     # ;TYPE=PLATED must not match NON_PLATED
@@ -35,8 +38,18 @@ def parse_drill(path: Path, plating_hint: str = "") -> DrillFile:
     zero = "TZ"  # trailing zeros kept (leading omitted)
     explicit_plating = plating_hint if plating_hint in ("PTH", "NPTH") else ""
     # header scan
+    pending_plating = ""
     for line in lines[:80]:
         u = line.strip().upper()
+        if "APERFUNCTION" in u:
+            flat = u.replace("_", "").replace(" ", "")
+            if "NONPLATED" in flat or "NPTH" in flat:
+                pending_plating = "NPTH"
+            elif "PLATED" in flat or "PTH" in flat:
+                pending_plating = "PTH"
+        m = re.match(r"^T(\d+)C([\d.]+)", u)
+        if m and pending_plating:
+            df.tool_plating[f"T{int(m.group(1)):02d}"] = pending_plating
         if u.startswith("METRIC"):
             units = "mm"
             if "TZ" in u:
@@ -93,9 +106,15 @@ def parse_drill(path: Path, plating_hint: str = "") -> DrillFile:
     df.units = units
     df.format = fmt
 
+    def hit_plating(tool: str) -> str:
+        plat = df.tool_plating.get(tool, "")
+        if plat:
+            return plat
+        return "ambiguous" if df.plating == "mixed" else df.plating
+
     def add_hit(x: float, y: float, tool: str):
         dia = df.tools.get(tool, 0.0)
-        df.hits.append(DrillHit(x=x, y=y, diameter=dia, tool=tool, plated=df.plating))
+        df.hits.append(DrillHit(x=x, y=y, diameter=dia, tool=tool, plated=hit_plating(tool)))
         e = df.extents
         if e is None:
             df.extents = (x, y, x, y)
@@ -155,7 +174,7 @@ def parse_drill(path: Path, plating_hint: str = "") -> DrillFile:
             x1, y1 = parse_coord(m.group(1)), parse_coord(m.group(2))
             x2, y2 = parse_coord(m.group(3)), parse_coord(m.group(4))
             dia = df.tools.get(active_tool, 0.0)
-            df.slots.append(DrillSlot(x1, y1, x2, y2, dia, active_tool, df.plating))
+            df.slots.append(DrillSlot(x1, y1, x2, y2, dia, active_tool, hit_plating(active_tool)))
             for x, y in ((x1, y1), (x2, y2)):
                 e = df.extents
                 df.extents = (x, y, x, y) if e is None else (min(e[0], x), min(e[1], y), max(e[2], x), max(e[3], y))

@@ -111,6 +111,7 @@ class Pad:
     net_name: str = ""
     line: int | None = None
     mask_margin: float | None = None  # per-pad solder_mask_margin (mm), None if not stated
+    rratio: float = 0.0  # roundrect corner ratio; radius = rratio * min(w, h)
 
     def is_copper(self) -> bool:
         return self.ptype != "np_thru_hole"
@@ -356,6 +357,7 @@ class DrillFile:
     format: str = "3:3"
     plating: str = "ambiguous"  # PTH | NPTH | ambiguous
     tools: dict[str, float] = field(default_factory=dict)  # tool code -> diameter mm
+    tool_plating: dict[str, str] = field(default_factory=dict)  # tool code -> PTH | NPTH
     hits: list[DrillHit] = field(default_factory=list)
     slots: list[DrillSlot] = field(default_factory=list)
     extents: tuple[float, float, float, float] | None = None

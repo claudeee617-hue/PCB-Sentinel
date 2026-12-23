@@ -44,14 +44,20 @@ class SchPcbParityCheck(Check):
                                                  evidence="schematic net extraction returned 0 nets")],
                                "Schematic connectivity unavailable")
         findings: list[Finding] = []
-        sch_map = {net: {f"{r}.{p}" for r, p in pins} for net, pins in sch.nets.items()}
+        # KiCad writes a root-sheet local net on the PCB with a leading slash
+        # (label MOTOR_MID -> PCB net /MOTOR_MID), so compare without it.
+        def _norm_net(name: str) -> str:
+            return name[1:] if name.startswith("/") else name
+
+        sch_map = {_norm_net(net): {f"{r}.{p}" for r, p in pins} for net, pins in sch.nets.items()}
         pcb_map: dict[str, set[str]] = {}
         for fp in b.footprints:
             for p in fp.pads:
                 if p.net_name:
-                    pcb_map.setdefault(p.net_name, set()).add(f"{fp.ref}.{p.number}")
-        # footprint references
-        sch_refs = {s.ref for s in sch.symbols if not s.is_power and s.on_board and s.in_bom}
+                    pcb_map.setdefault(_norm_net(p.net_name), set()).add(f"{fp.ref}.{p.number}")
+        # footprint references: a part on the board must be in the schematic even
+        # when it is kept out of the BOM (for example a mounting hole).
+        sch_refs = {s.ref for s in sch.symbols if not s.is_power and s.on_board}
         pcb_refs = {f.ref for f in b.footprints}
         for ref in sorted(sch_refs - pcb_refs):
             s = next((x for x in sch.symbols if x.ref == ref), None)
@@ -191,7 +197,13 @@ class GerberCompletenessCheck(Check):
                                         why_it_matters="Approximations reduce comparison accuracy.",
                                         refs={"file": g.file}, evidence=w, confidence="medium"))
         if b is not None:
-            expected = list(b.copper_layers) + ["F.Mask", "B.Mask", "F.Silkscreen", "B.Silkscreen", "Edge.Cuts"]
+            expected = list(b.copper_layers) + ["F.Mask", "B.Mask", "Edge.Cuts"]
+            # A silkscreen layer is required only when the board draws something on
+            # it: KiCad plots no file for an empty layer, and that is not a defect.
+            drawn_silk = {f"{side}.Silkscreen" for side in ("F", "B")
+                          if any(s.layer == f"{side}.Silkscreen" for s in b.silk)
+                          or any(t.layer == f"{side}.Silkscreen" for t in b.silk_texts)}
+            expected += sorted(drawn_silk)
             has_smd_f = any(p.ptype == "smd" and p.layers and any(l.startswith("F.") for l in p.layers) for f in b.footprints for p in f.pads)
             has_smd_b = any(p.ptype == "smd" and p.layers and any(l.startswith("B.") for l in p.layers) for f in b.footprints for p in f.pads)
             if has_smd_f:
@@ -209,6 +221,8 @@ class GerberCompletenessCheck(Check):
                         refs={"layer": layer}, suggested_fix=f"Export the {layer} Gerber layer.",
                         repair_tier="A", repair_action="regenerate_exports", confidence="high"))
             for layer in sorted(present - set(expected)):
+                if layer.endswith(".Silkscreen") and layer not in drawn_silk:
+                    continue  # an empty silkscreen layer may still be plotted
                 findings.append(finding(self.id, f"Unexpected Gerber layer {layer}", state=WARNING, severity=INFO,
                                         category="manufacturing",
                                         explanation=f"Gerber layer {layer} has no matching layer in the native PCB.",
@@ -223,6 +237,12 @@ class GerberCompletenessCheck(Check):
         state = aggregate_state(findings, PASS)
         return self.result(state, findings, f"{metrics['present']}/{metrics['expected']} expected Gerber layers present",
                            metrics, units=max(1, len(gerbers)), artifacts=["fabrication"])
+
+
+def _aligned_gerber_extents(ext, outline_bb):
+    """Gerber Y grows up, the PCB IR grows down: pick the frame that fits the outline."""
+    flip = (ext[0], -ext[3], ext[2], -ext[1])
+    return min((ext, flip), key=lambda v: max(abs(v[i] - outline_bb[i]) for i in range(4)))
 
 
 @register
@@ -250,7 +270,7 @@ class GerberVsPcbCheck(Check):
         if outline_bb:
             for g in by_layer.get("Edge.Cuts", []):
                 if g.extents:
-                    ex = g.extents
+                    ex = _aligned_gerber_extents(g.extents, outline_bb)
                     diffs = [abs(ex[i] - outline_bb[i]) for i in range(4)]
                     if max(diffs) > tol:
                         findings.append(finding(
@@ -269,15 +289,16 @@ class GerberVsPcbCheck(Check):
                 continue
             g = gs[0]
             if g.extents and outline_bb:
-                if (g.extents[0] < outline_bb[0] - tol or g.extents[1] < outline_bb[1] - tol or
-                        g.extents[2] > outline_bb[2] + tol or g.extents[3] > outline_bb[3] + tol):
+                gex = _aligned_gerber_extents(g.extents, outline_bb)
+                if (gex[0] < outline_bb[0] - tol or gex[1] < outline_bb[1] - tol or
+                        gex[2] > outline_bb[2] + tol or gex[3] > outline_bb[3] + tol):
                     findings.append(finding(
                         self.id, f"Gerber copper on {layer} extends beyond the board outline", state=FAIL,
                         severity=ERROR, category="manufacturing",
-                        explanation=f"{g.file} extents {tuple(round(v, 2) for v in g.extents)} exceed outline bbox {tuple(round(v, 2) for v in outline_bb)}.",
+                        explanation=f"{g.file} extents {tuple(round(v, 2) for v in gex)} exceed outline bbox {tuple(round(v, 2) for v in outline_bb)}.",
                         why_it_matters="Copper outside the outline will be cut away or rejected.",
-                        refs={"file": g.file, "layer": layer, "x": g.extents[0], "y": g.extents[1]},
-                        observed=[round(v, 3) for v in g.extents], expected=[round(v, 3) for v in outline_bb], unit="mm",
+                        refs={"file": g.file, "layer": layer, "x": gex[0], "y": gex[1]},
+                        observed=[round(v, 3) for v in gex], expected=[round(v, 3) for v in outline_bb], unit="mm",
                         suggested_fix="Regenerate Gerbers from the current PCB.", repair_tier="A",
                         repair_action="regenerate_exports", confidence="high"))
             # draw length comparison
@@ -315,6 +336,24 @@ class GerberVsPcbCheck(Check):
         metrics = {"gerber_layers": len(by_layer), "comparisons": len(by_layer) + 1, "mismatches": len(findings)}
         return self.result(state, findings, f"{len(by_layer)} Gerber layers compared with native PCB",
                            metrics, units=max(1, len(p.gerbers)), artifacts=["fabrication", "pcb"])
+
+
+def _drill_y_sign(pcb_holes, hits):
+    """Excellon Y grows up, the PCB IR grows down; find the frame that matches the PCB."""
+    if not hits or not any(h["y"] < 0 for h in hits):
+        return 1.0
+    best_sign, best = 1.0, -1
+    for sign in (1.0, -1.0):
+        n = 0
+        for h in hits:
+            hy = sign * h["y"]
+            for hole in pcb_holes:
+                if abs(h["x"] - hole["x"]) <= 0.5 and abs(hy - hole["y"]) <= 0.5:
+                    n += 1
+                    break
+        if n > best:
+            best_sign, best = sign, n
+    return best_sign
 
 
 @register
@@ -356,9 +395,13 @@ class DrillVsPcbCheck(Check):
                     refs={"file": d.file}, suggested_fix="Rename the file with -PTH/-NPTH or add a plating comment.",
                     repair_tier="B", confidence="high", artifact="fabrication"))
             for h in d.hits:
-                hits.append({"x": h.x, "y": h.y, "d": h.diameter, "plating": d.plating, "file": d.file})
+                hits.append({"x": h.x, "y": h.y, "d": h.diameter, "plating": h.plated, "file": d.file})
             for s in d.slots:
-                hits.append({"x": (s.x1 + s.x2) / 2, "y": (s.y1 + s.y2) / 2, "d": s.diameter, "plating": d.plating, "file": d.file, "slot": True})
+                hits.append({"x": (s.x1 + s.x2) / 2, "y": (s.y1 + s.y2) / 2, "d": s.diameter, "plating": s.plated, "file": d.file, "slot": True})
+        y_sign = _drill_y_sign(pcb_holes, hits)
+        if y_sign < 0:
+            for h in hits:
+                h["y"] = -h["y"]
         pos_tol = float(ctx.options.get("drill_position_tolerance_mm", 0.15))
         dia_tol = float(ctx.options.get("drill_diameter_tolerance_mm", 0.05))
         used = [False] * len(hits)

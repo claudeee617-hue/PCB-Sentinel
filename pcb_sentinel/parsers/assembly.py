@@ -24,10 +24,13 @@ def _read_csv(path: Path) -> list[list[str]]:
 
 
 def _find_col(header: list[str], candidates: list[str]) -> int | None:
-    for i, h in enumerate(header):
-        hl = h.strip().lower().replace("_", " ").replace("-", " ")
-        if hl in candidates:
-            return i
+    # Exact names first, in the caller's priority order: a BOM may have both
+    # "Package" (a description) and "Footprint" (a library id) columns.
+    for c in candidates:
+        for i, h in enumerate(header):
+            hl = h.strip().lower().replace("_", " ").replace("-", " ")
+            if hl == c:
+                return i
     for i, h in enumerate(header):
         hl = h.strip().lower().replace("_", " ").replace("-", " ")
         for c in candidates:

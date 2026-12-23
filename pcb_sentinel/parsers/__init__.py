@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -147,38 +148,53 @@ def load_project(source_dir: Path, manifest: list[dict], candidate: dict, projec
         resolve_models(ctx.board, source_dir, manifest)
 
     # Manufacturing + assembly artifacts within project scope
-    for m in manifest:
-        if not _in_scope(m["path"], ctx.project_dir):
-            continue
-        t = m["type"]
-        p = source_dir / m["path"]
-        if t == "gerber":
-            gl = parse_gerber(p, m.get("layer", ""), m.get("ambiguous_layer", False))
-            if not gl.layer and m.get("layer"):
-                gl.layer = m["layer"]
-            ctx.gerbers.append(gl)
-        elif t == "excellon_drill":
-            d = parse_drill(p, m.get("plating", ""))
-            ctx.drills.append(d)
-        elif t == "bom":
-            try:
-                lines = parse_bom_csv(p)
-                if lines:
-                    ctx.boms.extend(lines)
-                    ctx.bom_files.append(m["path"])
-            except Exception as e:
-                ctx.errors.append(f"BOM parse error in {m['path']}: {e}")
-        elif t == "placement":
-            try:
-                rows = parse_placement_csv(p)
-                if rows:
-                    ctx.placements.extend(rows)
-                    ctx.placement_files.append(m["path"])
-            except Exception as e:
-                ctx.errors.append(f"Placement parse error in {m['path']}: {e}")
-        elif t == "spice_model":
-            try:
-                ctx.spice_models[m["path"]] = p.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                pass
+    def scan_artifacts(scope: str) -> None:
+        for m in manifest:
+            if not _in_scope(m["path"], scope):
+                continue
+            t = m["type"]
+            p = source_dir / m["path"]
+            if t == "gerber":
+                gl = parse_gerber(p, m.get("layer", ""), m.get("ambiguous_layer", False))
+                if not gl.layer and m.get("layer"):
+                    gl.layer = m["layer"]
+                ctx.gerbers.append(gl)
+            elif t == "excellon_drill":
+                d = parse_drill(p, m.get("plating", ""))
+                ctx.drills.append(d)
+            elif t == "bom":
+                if ctx.boms:
+                    continue  # use the first BOM only; extra copies repeat the same refs
+                try:
+                    lines = parse_bom_csv(p)
+                    if lines:
+                        ctx.boms.extend(lines)
+                        ctx.bom_files.append(m["path"])
+                except Exception as e:
+                    ctx.errors.append(f"BOM parse error in {m['path']}: {e}")
+            elif t == "placement":
+                if ctx.placements:
+                    continue  # use the first placement file only
+                try:
+                    rows = parse_placement_csv(p)
+                    if rows:
+                        ctx.placements.extend(rows)
+                        ctx.placement_files.append(m["path"])
+                except Exception as e:
+                    ctx.errors.append(f"Placement parse error in {m['path']}: {e}")
+            elif t == "spice_model":
+                try:
+                    ctx.spice_models[m["path"]] = p.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    pass
+
+    scan_artifacts(ctx.project_dir)
+    # A ZIP often keeps the KiCad files in project/ and puts the exports in a
+    # sibling folder (exports/, reports/). If the project folder has no
+    # manufacturing or assembly files at all, look once in the parent folder.
+    if not (ctx.gerbers or ctx.drills or ctx.boms or ctx.placements) and ctx.project_dir:
+        parent = os.path.dirname(ctx.project_dir.rstrip("/"))
+        other_roots = {os.path.dirname(m["path"]) for m in manifest if m["type"] == "kicad_project_settings"}
+        if other_roots <= {ctx.project_dir}:
+            scan_artifacts(parent)
     return ctx

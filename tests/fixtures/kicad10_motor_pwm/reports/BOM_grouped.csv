@@ -1,0 +1,8 @@
+Qty,References,Value,Part / MPN,Package,Footprint,Notes
+1,V2,0-10 V PWM 20 kHz,PWM input header,"2-pin pin header, 2.54 mm (THT)",Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical,"PWM input from MCU or signal generator, 0-10 V, 20 kHz"
+1,L1,1 mH,1 mH axial choke,"axial choke, 12 x 5 mm, 15.24 mm pitch (THT)",Inductor_THT:L_Axial_L12.0mm_D5.0mm_P15.24mm_Horizontal_Fastron_MISC,motor winding inductance model
+1,R2,10 ohm,10 ohm 0.25 W,"axial carbon film, 6.3 x 2.5 mm, 7.62 mm pitch (THT)",Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal,"gate series resistor, 0.25 W"
+1,V1,12 V DC,"MKDS 1,5/2-5.08","2-pin screw terminal, 5.08 mm pitch (THT)","TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal","12 V input, 2-pin screw terminal (battery / bench supply)"
+1,R1,2 ohm,50 W wirewound (motor model),"axial wirewound, 25 x 9 mm body, 30.48 mm pitch (THT)",Resistor_THT:R_Axial_Power_L25.0mm_W9.0mm_P30.48mm,motor winding resistance model; fit the real motor here instead
+1,Q1,IRF540N,IRF540N,"TO-220, 3 pins, vertical (THT)",Package_TO_SOT_THT:TO-220-3_Vertical,"low-side switch, TO-220, G=1 D=2 S=3"
+1,D1,SB540,SB540,"DO-201AD axial, 15.24 mm pitch (THT)",Diode_THT:D_DO-201AD_P15.24mm_Horizontal,"flyback diode, cathode (band, pad 1) to +12V, anode (pad 2) to drain"

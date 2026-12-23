@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 from ..ir import Board, Edge, Footprint, ModelRef, Pad, SilkItem, SilkText, Track, Via, Zone
@@ -187,7 +188,12 @@ def parse_pcb(path: Path) -> Board:
                 layer_defs.append((idx, str(item[1]), str(item[2])))
         layer_defs.sort(key=lambda t: t[0])
         board.layers = [name for _, name, _ in layer_defs]
-        board.copper_layers = [name for _, name, ltype in layer_defs if name.endswith(".Cu") and ltype not in ("user",)]
+        # Layer ids in the file are not stack order (B.Cu keeps a low id), so
+        # build the copper stack explicitly: F.Cu, inner layers, B.Cu.
+        cu_names = [name for _, name, ltype in layer_defs if name.endswith(".Cu") and ltype not in ("user",)]
+        inner = [n for n in cu_names if n not in ("F.Cu", "B.Cu")]
+        inner.sort(key=lambda n: (int(m.group(1)) if (m := re.search(r"In(\d+)\.Cu$", n)) else 999, n))
+        board.copper_layers = (["F.Cu"] if "F.Cu" in cu_names else []) + inner + (["B.Cu"] if "B.Cu" in cu_names else [])
     if not board.copper_layers:
         board.copper_layers = ["F.Cu", "B.Cu"]
 
@@ -206,6 +212,33 @@ def parse_pcb(path: Path) -> Board:
         if fallback:
             return fallback
         return board.nets.get(nid, "")
+
+    # KiCad 9/10 (pcb version 2025xxxx and later) can write a net reference as
+    # (net "name") with no numeric id, and there is no top-level net table.
+    # Assign an id per name so the rest of the code keeps one code path.
+    name_ids: dict[str, int] = {v: k for k, v in board.nets.items() if v}
+
+    def net_ref(node) -> tuple[int, str]:
+        nn = find(node, "net")
+        if not nn or len(nn) < 2:
+            return 0, ""
+        vals = [a for a in nn[1:] if isinstance(a, str)]
+        if not vals:
+            return 0, ""
+        if _is_num(vals[0]):
+            nid = int(fnum(vals[0]))
+            name = vals[1] if len(vals) > 1 else board.nets.get(nid, "")
+            if name:
+                board.nets[nid] = name
+                name_ids.setdefault(name, nid)
+            return nid, name
+        name = vals[0]
+        nid = name_ids.get(name)
+        if nid is None:
+            nid = max(list(board.nets) + [0]) + 1
+            name_ids[name] = nid
+        board.nets[nid] = name
+        return nid, name
 
     for node in root:
         if not isinstance(node, list) or not node:
@@ -263,6 +296,9 @@ def parse_pcb(path: Path) -> Board:
                     pad.x = fp.x + dx
                     pad.y = fp.y + dy
                     pad.rot = pang
+                    rratio = find(sub, "roundrect_rratio")
+                    if rratio and len(rratio) > 1 and isinstance(rratio[1], str) and _is_num(rratio[1]):
+                        pad.rratio = fnum(rratio[1])
                     size = find(sub, "size")
                     if size:
                         pad.w = fnum(size[1])
@@ -278,13 +314,7 @@ def parse_pcb(path: Path) -> Board:
                     mmn = find(sub, "solder_mask_margin")
                     if mmn and len(mmn) > 1 and isinstance(mmn[1], str) and _is_num(mmn[1]):
                         pad.mask_margin = fnum(mmn[1])
-                    nnode = find(sub, "net")
-                    if nnode and len(nnode) > 1:
-                        try:
-                            pad.net_id = int(nnode[1])
-                        except (TypeError, ValueError):
-                            pad.net_id = 0
-                        pad.net_name = net_name(pad.net_id, str(nnode[2]) if len(nnode) > 2 else "")
+                    pad.net_id, pad.net_name = net_ref(sub)
                     fp.pads.append(pad)
                 elif st in ("fp_line", "fp_rect", "fp_arc", "fp_poly", "fp_circle"):
                     lnode = find(sub, "layer")
@@ -345,12 +375,11 @@ def parse_pcb(path: Path) -> Board:
             x2, y2 = _xy(en)
             wnode = find(node, "width")
             ln = find(node, "layer")
-            nn = find(node, "net")
-            nid = int(fnum(nn[1])) if nn else 0
+            nid, nname = net_ref(node)
             tn = find(node, "tstamp") or find(node, "uuid")
             board.tracks.append(Track(
                 x1=x1, y1=y1, x2=x2, y2=y2, width=fnum(wnode[1]) if wnode else 0.0,
-                layer=str(ln[1]) if ln else "F.Cu", net_id=nid, net_name=board.nets.get(nid, ""),
+                layer=str(ln[1]) if ln else "F.Cu", net_id=nid, net_name=nname,
                 kind="segment", line=node.line, source_file=board.file, uuid=str(tn[1]) if tn else "",
             ))
         elif tag == "arc":
@@ -360,13 +389,12 @@ def parse_pcb(path: Path) -> Board:
             pts = _arc_points(_xy(sn), _xy(mn), _xy(en))
             wnode = find(node, "width")
             ln = find(node, "layer")
-            nn = find(node, "net")
-            nid = int(fnum(nn[1])) if nn else 0
+            nid, nname = net_ref(node)
             tn = find(node, "tstamp") or find(node, "uuid")
             board.tracks.append(Track(
                 x1=pts[0][0], y1=pts[0][1], x2=pts[-1][0], y2=pts[-1][1],
                 width=fnum(wnode[1]) if wnode else 0.0, layer=str(ln[1]) if ln else "F.Cu",
-                net_id=nid, net_name=board.nets.get(nid, ""), kind="arc", pts=pts,
+                net_id=nid, net_name=nname, kind="arc", pts=pts,
                 line=node.line, source_file=board.file, uuid=str(tn[1]) if tn else "",
             ))
         elif tag == "via":
@@ -376,8 +404,7 @@ def parse_pcb(path: Path) -> Board:
             x, y = _xy(at)
             size = find(node, "size")
             drill = find(node, "drill")
-            nn = find(node, "net")
-            nid = int(fnum(nn[1])) if nn else 0
+            nid, nname = net_ref(node)
             ln = find(node, "layers")
             vl = [str(x) for x in ln[1:] if isinstance(x, str)] if ln else ["F.Cu", "B.Cu"]
             tn = find(node, "tstamp") or find(node, "uuid")
@@ -393,16 +420,15 @@ def parse_pcb(path: Path) -> Board:
             tenting = " ".join(str(t).lower() for t in tents[1:] if isinstance(t, str)) if tents else ""
             board.vias.append(Via(
                 x=x, y=y, size=fnum(size[1]) if size else 0.6, drill=fnum(drill[1]) if drill else 0.3,
-                layers=vl, net_id=nid, net_name=board.nets.get(nid, ""), kind=kind,
+                layers=vl, net_id=nid, net_name=nname, kind=kind,
                 line=node.line, source_file=board.file, uuid=str(tn[1]) if tn else "", tenting=tenting,
             ))
         elif tag == "zone":
             z = Zone(line=node.line, source_file=board.file)
-            nn = find(node, "net")
-            if nn:
-                z.net_id = int(fnum(nn[1]))
+            z.net_id, z.net_name = net_ref(node)
             nnm = find(node, "net_name")
-            z.net_name = str(nnm[1]) if nnm else board.nets.get(z.net_id, "")
+            if nnm:
+                z.net_name = str(nnm[1])
             layer = find(node, "layer")
             layers = find(node, "layers")
             if layer:

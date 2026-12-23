@@ -88,7 +88,7 @@ class CheckContext:
                         if p.shape == "circle" or (p.shape == "oval" and abs(p.w - p.h) < 1e-6):
                             it = {"kind": "circle", "cx": p.x, "cy": p.y, "r": p.w / 2.0}
                         else:
-                            it = rect_pad_item(p.x, p.y, p.w, p.h, p.rot)
+                            it = rect_pad_item(p.x, p.y, p.w, p.h, p.rot, p.rratio)
                         it.update({
                             "net": net, "layer": layer,
                             "ref": {"type": "pad", "ref": fp.ref, "number": p.number, "x": p.x, "y": p.y,

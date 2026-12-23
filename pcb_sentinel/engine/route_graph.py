@@ -5,7 +5,7 @@ import math
 from dataclasses import dataclass, field
 
 from ..ir import Board, Pad, Track, Via
-from .geometry import point_in_poly, point_seg_dist
+from .geometry import item_distance, point_in_poly, point_seg_dist, point_touches_poly, poly_bbox, rect_pad_item
 
 
 class _UF:
@@ -146,6 +146,17 @@ class RouteGraph:
                     for ei, ep in ((0, t.pts[0]), (len(t.pts) - 1, t.pts[-1])):
                         if math.hypot(ep[0] - v.x, ep[1] - v.y) <= r:
                             uf.union(("T", i, ei), ("V", vi))
+            # pad-pad: overlapping copper pads with one number (for example a
+            # thermal pad built from several pads) are one connection in KiCad.
+            for pi, pa in enumerate(ng.pads):
+                for pj in range(pi + 1, len(ng.pads)):
+                    pb = ng.pads[pj]
+                    if not (set(pad_layers(pa)) & set(pad_layers(pb))):
+                        continue
+                    ia = rect_pad_item(pa.x, pa.y, pa.w, pa.h, pa.rot, pa.rratio)
+                    ib = rect_pad_item(pb.x, pb.y, pb.w, pb.h, pb.rot, pb.rratio)
+                    if item_distance(ia, ib) <= 0.02:
+                        uf.union(("P", pi), ("P", pj))
             # via-pad: via center inside pad (same net) -> connect
             for vi, v in enumerate(ng.vias):
                 for pi, p in enumerate(ng.pads):
@@ -161,8 +172,14 @@ class RouteGraph:
                 for layer, polys in z.filled.items():
                     for pi, poly in enumerate(polys):
                         znode = ("Z", zi, layer, pi)
+                        zb = poly_bbox(poly)
                         for pidx, p in enumerate(ng.pads):
-                            if layer in pad_layers(p) and point_in_poly(p.x, p.y, poly):
+                            if layer not in pad_layers(p):
+                                continue
+                            r = max(p.w, p.h) / 2.0
+                            if (p.x < zb[0] - r or p.x > zb[2] + r or p.y < zb[1] - r or p.y > zb[3] + r):
+                                continue
+                            if point_touches_poly(p.x, p.y, r, poly):
                                 uf.union(znode, ("P", pidx))
                         for tidx, t in enumerate(ng.tracks):
                             if t.layer != layer:

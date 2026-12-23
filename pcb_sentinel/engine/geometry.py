@@ -70,6 +70,21 @@ def point_in_poly(x: float, y: float, poly: list[tuple[float, float]]) -> bool:
     return inside
 
 
+def point_touches_poly(px: float, py: float, r: float, poly: list[tuple[float, float]], tol: float = 0.05) -> bool:
+    """True when a round copper pad touches a filled polygon.
+
+    A zone with thermal relief has a hole around the pad and connects through
+    spokes, so the pad centre is outside the fill but a fill edge is within the
+    pad radius.
+    """
+    if point_in_poly(px, py, poly):
+        return True
+    for a, b in zip(poly, poly[1:] + poly[:1]):
+        if point_seg_dist(px, py, a[0], a[1], b[0], b[1]) <= r + tol:
+            return True
+    return False
+
+
 def poly_bbox(poly: list[tuple[float, float]]) -> tuple[float, float, float, float]:
     xs = [p[0] for p in poly]
     ys = [p[1] for p in poly]
@@ -145,6 +160,20 @@ def _point_rect_dist(px, py, it) -> float:
     return math.hypot(dx, dy)
 
 
+def _rect_core(it) -> tuple[float, float, float, float]:
+    """Inner rect of a rounded rectangle: the corner radius is subtracted from each side."""
+    r = it.get("rr", 0.0) or 0.0
+    return it["cx"], it["cy"], max(it["w"] - 2 * r, 0.0), max(it["h"] - 2 * r, 0.0)
+
+
+def _seg_rounded_rect_dist(seg, cx, cy, w, h, rr) -> float:
+    core = {"cx": cx, "cy": cy, "w": w, "h": h}
+    if _point_rect_dist(seg["x1"], seg["y1"], core) <= 0 or _point_rect_dist(seg["x2"], seg["y2"], core) <= 0:
+        return -seg["hw"] - rr
+    d = min(seg_seg_dist((seg["x1"], seg["y1"]), (seg["x2"], seg["y2"]), e[0], e[1]) for e in _rect_edges(core))
+    return d - seg["hw"] - rr
+
+
 def item_distance(a: dict, b: dict) -> float:
     """Edge-to-edge gap between two copper items. Negative means overlap."""
     ka, kb = a["kind"], b["kind"]
@@ -160,24 +189,27 @@ def item_distance(a: dict, b: dict) -> float:
         d = point_seg_dist(a["cx"], a["cy"], b["x1"], b["y1"], b["x2"], b["y2"])
         return d - a["r"] - b["hw"]
     if ka == "circle" and kb == "rect":
-        return _point_rect_dist(a["cx"], a["cy"], b) - a["r"]
+        cx, cy, w, h = _rect_core(b)
+        return _point_rect_dist(a["cx"], a["cy"], {"cx": cx, "cy": cy, "w": w, "h": h}) - a["r"] - (b.get("rr", 0.0) or 0.0)
     if ka == "seg" and kb == "seg":
         d = seg_seg_dist((a["x1"], a["y1"]), (a["x2"], a["y2"]), (b["x1"], b["y1"]), (b["x2"], b["y2"]))
         return d - a["hw"] - b["hw"]
     if ka == "seg" and kb == "rect":
-        if _point_rect_dist(a["x1"], a["y1"], b) <= 0 or _point_rect_dist(a["x2"], a["y2"], b) <= 0:
-            return -a["hw"]
-        d = min(seg_seg_dist((a["x1"], a["y1"]), (a["x2"], a["y2"]), e[0], e[1]) for e in _rect_edges(b))
-        return d - a["hw"]
+        cx, cy, w, h = _rect_core(b)
+        return _seg_rounded_rect_dist(a, cx, cy, w, h, b.get("rr", 0.0) or 0.0)
     if ka == "rect" and kb == "rect":
-        dx = max(abs(a["cx"] - b["cx"]) - (a["w"] + b["w"]) / 2, 0.0)
-        dy = max(abs(a["cy"] - b["cy"]) - (a["h"] + b["h"]) / 2, 0.0)
-        return math.hypot(dx, dy)
+        ax, ay, aw, ah = _rect_core(a)
+        bx, by, bw, bh = _rect_core(b)
+        dx = max(abs(ax - bx) - (aw + bw) / 2, 0.0)
+        dy = max(abs(ay - by) - (ah + bh) / 2, 0.0)
+        return math.hypot(dx, dy) - (a.get("rr", 0.0) or 0.0) - (b.get("rr", 0.0) or 0.0)
     raise ValueError((ka, kb))
 
 
-def rect_pad_item(cx: float, cy: float, w: float, h: float, rot: float = 0.0) -> dict:
+def rect_pad_item(cx: float, cy: float, w: float, h: float, rot: float = 0.0, rratio: float = 0.0) -> dict:
     th = math.radians(rot)
     hx = abs(w / 2 * math.cos(th)) + abs(h / 2 * math.sin(th))
     hy = abs(w / 2 * math.sin(th)) + abs(h / 2 * math.cos(th))
-    return {"kind": "rect", "cx": cx, "cy": cy, "w": 2 * hx, "h": 2 * hy}
+    # KiCad roundrect: corner radius = ratio * smaller pad side, capped at half the side.
+    rr = min(max(rratio, 0.0) * min(w, h), min(w, h) / 2.0) if rratio > 0 else 0.0
+    return {"kind": "rect", "cx": cx, "cy": cy, "w": 2 * hx, "h": 2 * hy, "rr": rr}
