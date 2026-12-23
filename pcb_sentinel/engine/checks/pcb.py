@@ -493,7 +493,10 @@ class AnnularRingCheck(Check):
                 if p.drill <= 0 or p.ptype == "np_thru_hole":
                     continue
                 checked += 1
-                ring = (min(p.w, p.h) - p.drill) / 2.0
+                # Oval (slot) drills keep copper on both axes: measure each axis.
+                dw = p.drill_w or p.drill
+                dh = p.drill_h or p.drill
+                ring = min((p.w - dw) / 2.0, (p.h - dh) / 2.0)
                 if ring < req_ring - 1e-6:
                     findings.append(finding(
                         self.id, f"Pad annular ring {ring:.3f} mm below {req_ring:.3f} mm on {fp.ref}.{p.number}",
@@ -505,7 +508,9 @@ class AnnularRingCheck(Check):
                         evidence="(min(pad width, pad height) - drill) / 2",
                         suggested_fix="Use a larger pad or a smaller drill.", repair_tier="B",
                         artifact="pcb", source_file=b.file, source_line=p.line))
-                if p.drill < min_drill - 1e-6:
+                smallest = min(dw, dh)
+                if smallest < min_drill - 1e-6:
+                    p.drill = smallest
                     findings.append(finding(
                         self.id, f"Pad drill {p.drill:.3f} mm below fab minimum on {fp.ref}.{p.number}",
                         state=FAIL, severity=ERROR, category="manufacturing",

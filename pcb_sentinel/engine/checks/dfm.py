@@ -6,8 +6,9 @@ solder_mask_margin overrides, and non-tented vias), and mask openings over other
 copper (tracks and zone fills).
 
 Limits (documented in README): glyphs are approximated by per-character boxes,
-pad shapes are approximated by a circle or bounding rectangle, and opening-to-copper
-bridging only looks at tracks and filled zones on the same side.
+pad shapes are circles, stadiums (ovals) or rounded rectangles that keep their
+rotation, and opening-to-copper bridging only looks at tracks and filled zones
+on the same side.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import math
 
 from ...ir import FAIL, PASS, WARNING, NOT_APPLICABLE, ERROR, SilkText
 from ...models import Finding
-from ..geometry import SpatialIndex, item_bbox, item_distance, rect_pad_item, point_in_poly, poly_bbox
+from ..geometry import SpatialIndex, item_bbox, item_corners, item_distance, pad_copper_item, rect_pad_item, point_in_poly, poly_bbox
 from .base import Check, aggregate_state, finding, register
 
 MAX_FINDINGS = 100
@@ -40,10 +41,9 @@ def _margin(ctx, pad=None) -> float:
 
 
 def _pad_item(p) -> dict:
-    # Non-square ovals/roundrects are treated as their bounding rect (documented approximation).
-    if p.shape == "circle" or (p.shape == "oval" and abs(p.w - p.h) < 1e-6):
-        return {"kind": "circle", "cx": p.x, "cy": p.y, "r": p.w / 2.0}
-    return rect_pad_item(p.x, p.y, p.w, p.h, p.rot, p.rratio)
+    # Circles stay circles, ovals become stadiums, other shapes keep their
+    # rotation so the mask check does not invent copper in the corners.
+    return pad_copper_item(p)
 
 
 def _text_cells(t: SilkText) -> list[list[tuple[float, float]]]:
@@ -109,8 +109,7 @@ def _openings(ctx, side: str, mask_only_pads: bool = True) -> list[dict]:
 def _opening_points(it: dict) -> list[tuple[float, float]]:
     if it["kind"] == "circle":
         return [(it["cx"], it["cy"])]
-    cx, cy, w, h = it["cx"], it["cy"], it["w"], it["h"]
-    return [(cx, cy), (cx - w / 2, cy - h / 2), (cx + w / 2, cy - h / 2), (cx + w / 2, cy + h / 2), (cx - w / 2, cy + h / 2)]
+    return [(it["cx"], it["cy"])] + item_corners(it)
 
 
 @register

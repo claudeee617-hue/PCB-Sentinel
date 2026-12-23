@@ -295,7 +295,8 @@ def parse_pcb(path: Path) -> Board:
                     dx, dy = _rot(px, py, fp.rot)
                     pad.x = fp.x + dx
                     pad.y = fp.y + dy
-                    pad.rot = pang
+                    # Pad angles are relative to the footprint in KiCad files.
+                    pad.rot = (pang + fp.rot) % 360.0
                     rratio = find(sub, "roundrect_rratio")
                     if rratio and len(rratio) > 1 and isinstance(rratio[1], str) and _is_num(rratio[1]):
                         pad.rratio = fnum(rratio[1])
@@ -308,6 +309,11 @@ def parse_pcb(path: Path) -> Board:
                         nums = [fnum(x) for x in drill[1:] if isinstance(x, str) and _is_num(x)]
                         if nums:
                             pad.drill = max(nums)
+                            # Slots: (drill oval 0.3 0.7) is an oval hole, not a round one.
+                            if len(nums) >= 2:
+                                pad.drill_w, pad.drill_h = nums[0], nums[1]
+                            else:
+                                pad.drill_w = pad.drill_h = nums[0]
                     lnode = find(sub, "layers")
                     if lnode:
                         pad.layers = _expand_layers(list(lnode[1:]), copper)

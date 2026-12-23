@@ -8,7 +8,7 @@ from ...ir import (
     FAIL, PASS, WARNING, BLOCKED, INCONCLUSIVE, CheckResult, Finding,
 )
 from ...parsers import ProjectContext
-from ..geometry import SpatialIndex, item_bbox, rect_pad_item
+from ..geometry import SpatialIndex, item_bbox, pad_copper_item
 from ..route_graph import RouteGraph
 
 
@@ -85,10 +85,7 @@ class CheckContext:
                         continue
                     net = p.net_name or f"__nonet_pad_{fp.ref}_{p.number}_{pi}"
                     for layer in pad_layers(p):
-                        if p.shape == "circle" or (p.shape == "oval" and abs(p.w - p.h) < 1e-6):
-                            it = {"kind": "circle", "cx": p.x, "cy": p.y, "r": p.w / 2.0}
-                        else:
-                            it = rect_pad_item(p.x, p.y, p.w, p.h, p.rot, p.rratio)
+                        it = pad_copper_item(p)
                         it.update({
                             "net": net, "layer": layer,
                             "ref": {"type": "pad", "ref": fp.ref, "number": p.number, "x": p.x, "y": p.y,

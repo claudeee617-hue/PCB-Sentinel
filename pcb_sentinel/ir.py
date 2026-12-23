@@ -107,6 +107,8 @@ class Pad:
     rot: float = 0.0
     layers: list[str] = field(default_factory=list)
     drill: float = 0.0
+    drill_w: float = 0.0  # oval/slot drill size along pad width (0 = round drill)
+    drill_h: float = 0.0  # oval/slot drill size along pad height (0 = round drill)
     net_id: int = 0
     net_name: str = ""
     line: int | None = None

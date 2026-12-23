@@ -133,6 +133,41 @@ class SpatialIndex:
 
 # ---------------- copper items ----------------
 # item = {"kind": "circle"|"seg"|"rect", ...}
+# A "rect" item may carry "rot" (degrees, KiCad convention) and "rr" (corner
+# radius). Rotated rectangles are kept as real rectangles: their corners are
+# not filled out to the axis-aligned bounding box, which would add phantom
+# copper and cause false clearance/mask findings.
+
+def _item_rot(it: dict) -> float:
+    rot = float(it.get("rot", 0.0) or 0.0) % 360.0
+    if abs(rot - 360.0) < 1e-9 or abs(rot) < 1e-9:
+        return 0.0
+    return rot
+
+
+def _rot_xy(lx: float, ly: float, rot: float) -> tuple[float, float]:
+    th = math.radians(rot)
+    return (lx * math.cos(th) + ly * math.sin(th), -lx * math.sin(th) + ly * math.cos(th))
+
+
+def _axis_aligned_wh(w: float, h: float, rot: float) -> tuple[float, float]:
+    """Width/height of the same rectangle when rot is a multiple of 90 degrees."""
+    r = rot % 180.0
+    return (h, w) if abs(r - 90.0) < 1e-9 else (w, h)
+
+
+def rect_corners(it: dict, inset: float = 0.0) -> list[tuple[float, float]]:
+    """Corner points of a (possibly rotated) rectangle, inset on every side."""
+    w = max(it["w"] - 2 * inset, 0.0)
+    h = max(it["h"] - 2 * inset, 0.0)
+    rot = _item_rot(it)
+    hx, hy = w / 2.0, h / 2.0
+    out = []
+    for lx, ly in ((-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)):
+        dx, dy = _rot_xy(lx, ly, rot) if rot else (lx, ly)
+        out.append((it["cx"] + dx, it["cy"] + dy))
+    return out
+
 
 def item_bbox(it: dict) -> tuple[float, float, float, float]:
     k = it["kind"]
@@ -144,8 +179,23 @@ def item_bbox(it: dict) -> tuple[float, float, float, float]:
         return (min(it["x1"], it["x2"]) - hw, min(it["y1"], it["y2"]) - hw,
                 max(it["x1"], it["x2"]) + hw, max(it["y1"], it["y2"]) + hw)
     if k == "rect":
+        if _item_rot(it):
+            xs = [p[0] for p in rect_corners(it)]
+            ys = [p[1] for p in rect_corners(it)]
+            return (min(xs), min(ys), max(xs), max(ys))
         return (it["cx"] - it["w"] / 2, it["cy"] - it["h"] / 2, it["cx"] + it["w"] / 2, it["cy"] + it["h"] / 2)
     raise ValueError(k)
+
+
+def item_corners(it: dict) -> list[tuple[float, float]]:
+    """Corners of an item (a circle is returned as its bounding square)."""
+    if it["kind"] == "rect":
+        return rect_corners(it)
+    if it["kind"] == "circle":
+        r = it["r"]
+        return [(it["cx"] - r, it["cy"] - r), (it["cx"] + r, it["cy"] - r),
+                (it["cx"] + r, it["cy"] + r), (it["cx"] - r, it["cy"] + r)]
+    return [(it["x1"], it["y1"]), (it["x2"], it["y2"])]
 
 
 def _rect_edges(it):
@@ -174,6 +224,35 @@ def _seg_rounded_rect_dist(seg, cx, cy, w, h, rr) -> float:
     return d - seg["hw"] - rr
 
 
+def _poly_edges(poly: list[tuple[float, float]]):
+    return list(zip(poly, poly[1:] + poly[:1]))
+
+
+def poly_poly_dist(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> float:
+    """Edge-to-edge distance between two simple polygons (0 when they overlap)."""
+    if point_in_poly(a[0][0], a[0][1], b) or point_in_poly(b[0][0], b[0][1], a):
+        return 0.0
+    best = float("inf")
+    for pa, pb in _poly_edges(a):
+        for qa, qb in _poly_edges(b):
+            d = seg_seg_dist(pa, pb, qa, qb)
+            if d < best:
+                best = d
+                if best <= 0.0:
+                    return 0.0
+    return best
+
+
+def point_poly_dist(px: float, py: float, poly: list[tuple[float, float]]) -> float:
+    if point_in_poly(px, py, poly):
+        return 0.0
+    return min(point_seg_dist(px, py, a[0], a[1], b[0], b[1]) for a, b in _poly_edges(poly))
+
+
+def _core_poly(it: dict) -> list[tuple[float, float]]:
+    return rect_corners(it, inset=it.get("rr", 0.0) or 0.0)
+
+
 def item_distance(a: dict, b: dict) -> float:
     """Edge-to-edge gap between two copper items. Negative means overlap."""
     ka, kb = a["kind"], b["kind"]
@@ -189,27 +268,58 @@ def item_distance(a: dict, b: dict) -> float:
         d = point_seg_dist(a["cx"], a["cy"], b["x1"], b["y1"], b["x2"], b["y2"])
         return d - a["r"] - b["hw"]
     if ka == "circle" and kb == "rect":
+        rr = b.get("rr", 0.0) or 0.0
+        if _item_rot(b):
+            return point_poly_dist(a["cx"], a["cy"], _core_poly(b)) - a["r"] - rr
         cx, cy, w, h = _rect_core(b)
-        return _point_rect_dist(a["cx"], a["cy"], {"cx": cx, "cy": cy, "w": w, "h": h}) - a["r"] - (b.get("rr", 0.0) or 0.0)
+        return _point_rect_dist(a["cx"], a["cy"], {"cx": cx, "cy": cy, "w": w, "h": h}) - a["r"] - rr
     if ka == "seg" and kb == "seg":
         d = seg_seg_dist((a["x1"], a["y1"]), (a["x2"], a["y2"]), (b["x1"], b["y1"]), (b["x2"], b["y2"]))
         return d - a["hw"] - b["hw"]
     if ka == "seg" and kb == "rect":
+        rr = b.get("rr", 0.0) or 0.0
+        if _item_rot(b):
+            core = _core_poly(b)
+            d = 0.0
+            if point_in_poly(a["x1"], a["y1"], core) or point_in_poly(a["x2"], a["y2"], core):
+                d = 0.0
+            else:
+                d = min(seg_seg_dist((a["x1"], a["y1"]), (a["x2"], a["y2"]), e[0], e[1]) for e in _poly_edges(core))
+            return d - a["hw"] - rr
         cx, cy, w, h = _rect_core(b)
-        return _seg_rounded_rect_dist(a, cx, cy, w, h, b.get("rr", 0.0) or 0.0)
+        return _seg_rounded_rect_dist(a, cx, cy, w, h, rr)
     if ka == "rect" and kb == "rect":
+        rr_a = a.get("rr", 0.0) or 0.0
+        rr_b = b.get("rr", 0.0) or 0.0
+        if _item_rot(a) or _item_rot(b):
+            return poly_poly_dist(_core_poly(a), _core_poly(b)) - rr_a - rr_b
         ax, ay, aw, ah = _rect_core(a)
         bx, by, bw, bh = _rect_core(b)
         dx = max(abs(ax - bx) - (aw + bw) / 2, 0.0)
         dy = max(abs(ay - by) - (ah + bh) / 2, 0.0)
-        return math.hypot(dx, dy) - (a.get("rr", 0.0) or 0.0) - (b.get("rr", 0.0) or 0.0)
+        return math.hypot(dx, dy) - rr_a - rr_b
     raise ValueError((ka, kb))
 
 
 def rect_pad_item(cx: float, cy: float, w: float, h: float, rot: float = 0.0, rratio: float = 0.0) -> dict:
-    th = math.radians(rot)
-    hx = abs(w / 2 * math.cos(th)) + abs(h / 2 * math.sin(th))
-    hy = abs(w / 2 * math.sin(th)) + abs(h / 2 * math.cos(th))
     # KiCad roundrect: corner radius = ratio * smaller pad side, capped at half the side.
     rr = min(max(rratio, 0.0) * min(w, h), min(w, h) / 2.0) if rratio > 0 else 0.0
-    return {"kind": "rect", "cx": cx, "cy": cy, "w": 2 * hx, "h": 2 * hy, "rr": rr}
+    rot = float(rot or 0.0) % 360.0
+    if abs(rot % 180.0 - 90.0) < 1e-9:
+        w, h = h, w
+        rot = 0.0
+    return {"kind": "rect", "cx": cx, "cy": cy, "w": w, "h": h, "rr": rr, "rot": rot}
+
+
+def oval_pad_item(cx: float, cy: float, w: float, h: float, rot: float = 0.0) -> dict:
+    """Stadium-shaped (oval) pad: a rectangle with a fully rounded shorter side."""
+    return rect_pad_item(cx, cy, w, h, rot, rratio=0.5)
+
+
+def pad_copper_item(p) -> dict:
+    """Copper shape of a parsed pad (circle, stadium oval, rect or roundrect)."""
+    if p.shape == "circle" or (p.shape == "oval" and abs(p.w - p.h) < 1e-6):
+        return {"kind": "circle", "cx": p.x, "cy": p.y, "r": p.w / 2.0}
+    if p.shape == "oval":
+        return oval_pad_item(p.x, p.y, p.w, p.h, p.rot)
+    return rect_pad_item(p.x, p.y, p.w, p.h, p.rot, p.rratio)

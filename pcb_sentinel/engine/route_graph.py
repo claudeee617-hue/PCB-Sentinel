@@ -126,7 +126,10 @@ class RouteGraph:
                     for ei, ep in ((0, ti.pts[0]), (len(ti.pts) - 1, ti.pts[-1])):
                         for k in range(len(tj.pts) - 1):
                             a, b = tj.pts[k], tj.pts[k + 1]
-                            if point_seg_dist(ep[0], ep[1], a[0], a[1], b[0], b[1]) <= 0.01 + (ti.width + tj.width) / 2 * 0.0:
+                            # Copper of the two segments overlaps when the gap is
+                            # below the two half widths, so a small snap gap is
+                            # still one connection.
+                            if point_seg_dist(ep[0], ep[1], a[0], a[1], b[0], b[1]) <= 0.01 + (ti.width + tj.width) / 2:
                                 uf.union(("T", i, ei), ("T", j, k))
             # track-pad: endpoint inside pad shape (approx radius + half width)
             for i, t in enumerate(ng.tracks):
@@ -187,6 +190,17 @@ class RouteGraph:
                             for ei, ep in ((0, t.pts[0]), (len(t.pts) - 1, t.pts[-1])):
                                 if point_in_poly(ep[0], ep[1], poly):
                                     uf.union(znode, ("T", tidx, ei))
+                        # A via stitched into a zone is a connection too. Without
+                        # this, GND pads that reach the zone only through a via
+                        # looked like open connections.
+                        for vidx, v in enumerate(ng.vias):
+                            if layer not in via_layers(v):
+                                continue
+                            r = v.size / 2.0
+                            if (v.x < zb[0] - r or v.x > zb[2] + r or v.y < zb[1] - r or v.y > zb[3] + r):
+                                continue
+                            if point_touches_poly(v.x, v.y, r, poly):
+                                uf.union(znode, ("V", vidx))
 
             # collect components
             comps: dict = {}
