@@ -11,6 +11,25 @@ Version **1.4.0**.
 
 Documentation: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/API.md`](docs/API.md), [`docs/SECURITY.md`](docs/SECURITY.md), [`docs/INSTALL.md`](docs/INSTALL.md), [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and the [`docs/` index](docs/README.md).
 
+## Start in one command
+
+You need Docker Desktop (or Docker Engine with Compose). You do not need Python or Node.
+
+```bash
+docker compose up --build
+```
+
+Then open [http://127.0.0.1:8000](http://127.0.0.1:8000). The first screen says: **Drop a KiCad ZIP. Get the report.** Drop the ZIP, click **Open project and run checks**, then click **Start verification and get the report**.
+
+Or use the small script, which picks Docker when it is present and falls back to a local Python setup when it is not:
+
+```bash
+./start.sh          # start and wait until the app answers
+./start.sh stop     # stop it
+```
+
+Data is kept in the `pcb_sentinel_data` volume (or `./data` for the local path). The port is `127.0.0.1:8000` only, so other machines cannot reach the app.
+
 ## What is new in 1.3
 
 - **Dashboard "Aurora" redesign** (`frontend/`): branded PCB-trace boot loader, animated counters and coverage bars, KPI cards (checks run, errors, warnings, not verified, clean, gate), live-run scanner rings, animated toasts, slide-in nav icons, blueprint-grid PCB viewer with pulsing sonar markers and glowing highlighted nets, gradient waveform chart with glow, responsive layout, `prefers-reduced-motion` support. Built with the same vanilla TypeScript + Vite stack (no new runtime dependencies).

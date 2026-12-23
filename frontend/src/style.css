@@ -379,7 +379,11 @@ details summary:hover { color: var(--accent); }
 .dz-icon { width: 52px; height: 52px; margin: 0 auto 12px; border-radius: 16px; display: flex; align-items: center; justify-content: center; color: var(--accent); background: rgba(34, 211, 238, 0.1); border: 1px solid rgba(34, 211, 238, 0.3); box-shadow: 0 0 32px -6px rgba(34, 211, 238, 0.45); animation: floatY 3.2s ease-in-out infinite; }
 @keyframes floatY { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 .dropzone b { font-size: 17px; font-weight: 700; }
+.dropzone:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .upbar { height: 5px; max-width: 320px; margin: 10px auto 0; border-radius: 99px; background: rgba(148, 163, 184, 0.16); overflow: hidden; }
+.steps { margin: 16px 0 0; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.steps li { margin-bottom: 4px; }
+.steps b { color: var(--text); }
 .upbar > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.2s; }
 
 /* findings */

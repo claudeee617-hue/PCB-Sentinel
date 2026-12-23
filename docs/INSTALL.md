@@ -69,7 +69,19 @@ npm run dev   # :3000, proxies /api to :8000
 
 Data directory: `./data` by default (`PCB_SENTINEL_DATA`).
 
-## Docker
+## Docker (one command, recommended)
+
+```bash
+docker compose up --build    # build + start, waits for the health check
+./start.sh                   # same, then waits until the app answers
+./start.sh logs              # follow the log
+./start.sh stop              # stop it
+```
+
+Then open http://127.0.0.1:8000. Without Docker, `./start.sh` falls back to a local
+virtual environment and a built dashboard, so one command still works.
+
+Manual image steps (same result, more typing):
 
 ```bash
 docker build -t pcb-sentinel:1.4 .

@@ -295,18 +295,24 @@ function liveSummary() {
 function importView() {
   const imp = S.lastImport;
   return `
-  <h1>Import a KiCad project</h1>
-  <p class="sub">Upload one complete project ZIP. PCB Sentinel validates the archive, unpacks it into an isolated read-only workspace, and inventories every artifact. Source files stay on this machine.</p>
+  <h1>Drop a KiCad ZIP. Get the report.</h1>
+  <p class="sub">One step: put your KiCad project ZIP in the box below. Then click <b>Open project and run checks</b>. You get a report of the faults in your board, and the app offers fixes it can apply for you. Your files stay on this machine.</p>
   <div class="card">
-    <div class="dropzone" id="dropzone">
+    <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Drop a KiCad project ZIP here, or click to choose a file">
       <div class="dz-icon"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></div>
-      <b>Drop your KiCad project ZIP here</b>
-      <div class="muted" style="margin:8px 0">or click to browse files</div>
+      <b>Drop your KiCad ZIP here</b>
+      <div class="muted" style="margin:8px 0">or click to choose a file</div>
       <input type="file" id="zipfile" accept=".zip,application/zip" style="display:none" />
-      <div class="hint">Limit: 100 MB compressed, 300 MB expanded, 3000 files. Path traversal, symlinks, encrypted and bomb archives are rejected.</div>
+      <div class="hint">Put these files in the ZIP: <span class="mono">.kicad_pro</span>, <span class="mono">.kicad_sch</span>, <span class="mono">.kicad_pcb</span>. Gerber, drill, BOM and placement may also be included. Limit: 100 MB compressed, 300 MB expanded, 3000 files.</div>
+      <div class="hint" style="margin-top:6px">Example to try: <span class="mono">samples/DemoBoard.zip</span></div>
       <div class="upbar" id="upbar" style="display:none"><i id="upfill"></i></div>
       <div id="uploadprog" class="hint" style="margin-top:8px"></div>
     </div>
+    <ol class="steps">
+      <li><b>Drop the ZIP.</b> The app checks the archive and lists the files.</li>
+      <li><b>Click Open project and run checks.</b> The profile is already set to Deep.</li>
+      <li><b>Read the report.</b> Each fault has a state, a suggested fix and a repair option.</li>
+    </ol>
   </div>
   ${imp ? importResultHtml(imp) : ""}
   <div class="card">
@@ -341,7 +347,8 @@ function importResultHtml(imp: any) {
         <b>${esc(c.name)}</b> <span class="muted small">(${esc(c.root) || "."})</span>
         <div class="muted small">project: ${esc(c.files.project || "-")}<br>schematic: ${esc(c.files.schematic || "missing")}<br>pcb: ${esc(c.files.pcb || "missing")}</div>
         <div style="margin-top:8px"><button class="primary small" data-select-cand="${esc(c.id)}" data-pid="${esc(p.id)}">Select and continue</button></div>
-      </div>`).join("")}</div>` : `<button class="primary" data-open-project="${esc(p.id)}">Open project and run checks</button>`}
+      </div>`).join("")}</div>` : `<button class="primary" data-open-project="${esc(p.id)}">Open project and run checks</button>
+      <div class="hint" style="margin-top:6px">Next screen: click <b>Start verification</b>. The report opens when it finishes.</div>`}
     <details style="margin-top:14px"><summary class="muted small" style="cursor:pointer">Import manifest (${man.length} files)</summary>
       <table style="margin-top:8px"><tr><th>File</th><th>Type</th><th>Role</th><th>Size</th><th>Status</th><th>SHA-256</th></tr>
       ${man.slice(0, 200).map((m: any) => `<tr><td class="mono">${esc(m.path)}</td><td>${esc(m.type)}</td><td>${esc(m.role)}</td><td>${m.size}</td><td>${esc(m.status)}</td><td class="mono muted">${esc(m.sha256).slice(0, 12)}…</td></tr>`).join("")}
@@ -363,7 +370,7 @@ function projectView() {
     <div style="margin-top:8px"><button class="primary small" data-select-cand="${esc(c.id)}" data-pid="${esc(p.id)}">Use this project</button></div></div>`).join("")}</div></div>` : ""}
   <div class="split">
     <div class="card">
-      <h2>Run verification</h2>
+      <h2>Step 2: run the checks and get the report</h2>
       <label class="field">Verification profile
         <select id="profile">
           ${Object.keys(S.profiles?.profiles || {}).map((k) => `<option value="${esc(k)}" ${S.run.profile === k ? "selected" : ""}>${esc(k)} - ${esc(S.profiles.profiles[k].description)}</option>`).join("")}
@@ -378,7 +385,7 @@ function projectView() {
         <textarea id="runoptions" placeholder='{"net_currents": {"+5V": 0.2}, "high_speed_nets": [], "stackup": {"er": 4.3, "h_mm": 0.2, "t_mm": 0.035, "type": "microstrip"}, "supply_voltage_v": 5}'>${esc(S.run.options)}</textarea>
       </label>
       <div class="muted small" style="margin-bottom:10px">Useful options: <span class="mono">net_currents</span> (voltage-drop estimate), <span class="mono">stackup</span> (impedance), <span class="mono">high_speed_nets</span> (return paths), <span class="mono">checks</span> (Custom profile).</div>
-      <button class="primary" id="startjob" ${needsSel ? "disabled" : ""}>Start verification</button>
+      <button class="primary" id="startjob" ${needsSel ? "disabled" : ""}>Start verification and get the report</button>
       ${S.jobId ? ` <button class="ghost" data-nav="results">Open last result</button>` : ""}
     </div>
     <div class="card">
@@ -1028,6 +1035,7 @@ function bind() {
   const input = $("#zipfile") as HTMLInputElement | null;
   if (dz && input) {
     dz.addEventListener("click", () => input.click());
+    dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
     dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
     dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
     dz.addEventListener("drop", (e) => {

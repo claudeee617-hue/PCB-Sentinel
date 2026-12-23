@@ -1,0 +1,25 @@
+# PCB Sentinel - one command: docker compose up --build
+# Open http://127.0.0.1:8000
+#
+# Native KiCad ERC/DRC stays BLOCKED in this image (no kicad-cli 9).
+# Internal checks, ngspice simulation, repairs and reports all work.
+services:
+  pcb-sentinel:
+    build: .
+    image: pcb-sentinel:1.4
+    container_name: pcb-sentinel
+    ports:
+      # Bound to 127.0.0.1 so only this machine can reach the app.
+      - "127.0.0.1:${PCB_SENTINEL_PORT:-8000}:8000"
+    volumes:
+      - pcb_sentinel_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+volumes:
+  pcb_sentinel_data:
